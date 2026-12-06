@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { open } from '@tauri-apps/plugin-dialog'
+import { version as appVersion } from '../../package.json'
 import { useStore } from '../store'
 import { ViewHeader, ThemeSwitcher, Icon } from './Common'
 import type { AiMode, ArchiveCheckResult, ArchiveProgressEvent, PerfResult, SnapshotInfo } from '../shared/types'
@@ -50,6 +52,9 @@ export default function SettingsView() {
   const [budgetBlock, setBudgetBlock] = useState(false)
   const [budgetSaved, setBudgetSaved] = useState(false)
   const [dataDir, setDataDir] = useState('')
+  /* v4.1.1：更改数据目录（复制到空目录并切换；旧目录保留） */
+  const [dirBusy, setDirBusy] = useState(false)
+  const [dirMsg, setDirMsg] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<string | null>(null)
@@ -109,6 +114,51 @@ export default function SettingsView() {
       setModel(p.model)
     }
     setSaved(false)
+  }
+
+  /**
+   * v4.1.1：更改数据目录。
+   * 先保存并关闭当前书籍，再让 Rust 把旧目录完整复制到所选空目录并持久化指针；
+   * 成功后刷新书架/配置，旧目录保留作为备份。
+   */
+  const handleChangeDataDir = async () => {
+    if (dirBusy) return
+    const picked = await open({
+      directory: true,
+      multiple: false,
+      title: '选择新的数据目录（必须为空文件夹）'
+    })
+    if (!picked || Array.isArray(picked)) return
+    if (
+      !window.confirm(
+        `将把当前数据复制到：\n${picked}\n\n旧目录会保留作为备份；切换前会先保存并关闭当前书籍。确定继续吗？`
+      )
+    ) {
+      return
+    }
+    setDirBusy(true)
+    setDirMsg(null)
+    try {
+      const st = useStore.getState()
+      const hadBook = !!st.story
+      if (hadBook) await st.closeBook()
+      await window.api.setDataDir(picked)
+      await st.refreshBooks()
+      await st.loadConfig()
+      await st.loadBudget()
+      await st.loadDailyGoal()
+      await st.loadBackupSettings()
+      setDataDir(picked)
+      setDirMsg('已切换数据目录（旧目录已保留）')
+      if (hadBook) {
+        useStore.getState().setView('settings')
+        window.alert('数据目录已切换，当前书籍已关闭，请从书架重新打开。')
+      }
+    } catch (e) {
+      setDirMsg(`切换失败：${typeof e === 'string' ? e : String(e)}`)
+    } finally {
+      setDirBusy(false)
+    }
   }
 
   const handleSave = async () => {
@@ -588,12 +638,23 @@ export default function SettingsView() {
             <span className="text-[var(--dim)]">存储方式</span>
             <span>本地 JSON + Markdown 文件（原子写入，自动保留 5 份备份）</span>
           </div>
-          <div className="flex items-center justify-between">
-            <span className="text-[var(--dim)]">数据目录</span>
-            <code className="max-w-[340px] truncate rounded-lg bg-[var(--panel2)] px-2.5 py-1 text-xs" title={dataDir}>
-              {dataDir || '…'}
-            </code>
+          <div className="flex items-center justify-between gap-3">
+            <span className="shrink-0 text-[var(--dim)]">数据目录</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <code className="max-w-[300px] truncate rounded-lg bg-[var(--panel2)] px-2.5 py-1 text-xs" title={dataDir}>
+                {dataDir || '…'}
+              </code>
+              <button
+                onClick={() => void handleChangeDataDir()}
+                disabled={dirBusy}
+                title="把当前数据复制到新的空目录并切换（旧目录保留）"
+                className="shrink-0 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {dirBusy ? '切换中…' : '更改'}
+              </button>
+            </div>
           </div>
+          {dirMsg && <p className="text-right text-xs text-[var(--dim)]">{dirMsg}</p>}
           <div className="flex items-center justify-between">
             <span className="text-[var(--dim)]">隐私承诺</span>
             <span className="text-[var(--accent)]">稿件永不上传 · 永不用于训练</span>
@@ -621,7 +682,7 @@ export default function SettingsView() {
         <div className="flex items-center justify-between text-sm">
           <div>
             <span className="font-semibold">小说工坊</span>
-            <span className="ml-2 text-xs text-[var(--dim)]">v2.7 · Tauri · 备份管理 · 整书归档 · 共享世界观 · 封面生成</span>
+            <span className="ml-2 text-xs text-[var(--dim)]">v{appVersion} · Tauri · 备份管理 · 整书归档 · 共享世界观 · 封面生成</span>
           </div>
           <span className="text-xs text-[var(--dim)]">你是导演，AI 是编剧 🎬</span>
         </div>

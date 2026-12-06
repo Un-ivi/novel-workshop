@@ -83,6 +83,17 @@ fn init_release_data_dir(app: &tauri::App) -> Result<(), String> {
         .path()
         .app_data_dir()
         .map_err(|e| format!("解析应用数据目录失败：{e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建 AppData 目录失败：{e}"))?;
+    // v4.1.1：用户自定义数据目录优先；指针文件始终在 AppData，切换后重启仍能找到
+    if let Some(custom) = storage::read_data_dir_pointer(&dir) {
+        match std::fs::create_dir_all(custom.join("novels")) {
+            Ok(()) => {
+                *app.state::<state::AppState>().data_dir.lock().unwrap() = custom;
+                return Ok(());
+            }
+            Err(e) => eprintln!("自定义数据目录不可用，回退默认目录：{e}（{custom:?}）"),
+        }
+    }
     // v4.0.1（R-07）：identifier 由 .app 改为 .desktop，首次启动迁移旧目录数据
     if let Some(old_dir) = dir.parent().map(|p| p.join("com.novelworkshop.app")) {
         state::migrate_appdata_dir(&dir, &old_dir)?;

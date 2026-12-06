@@ -8,7 +8,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::Utc;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 use uuid::Uuid;
 
 use crate::state::AppState;
@@ -629,7 +629,7 @@ pub fn save_story(state: State<'_, AppState>, book_id: String, mut story: Story)
 /// v2.9.3：整对象覆盖保存的字段保护。
 /// 前端拥有：书名 / 宪法 / 设定卡 / 知识库 / 大纲的标题与要点 / 卷与章标题 / 流水线与钩子配置 / 资产挂接。
 /// 磁盘拥有（前端快照通常落后）：outline[].chapterId、章节 wordCount/summary/hook/hooks/draft/tensionTarget、
-/// memory、foreshadows、character_states、audit；磁盘新增而前端还没有的章节也不允许被旧快照删掉。
+/// memory、foreshadows、character_states、character_relations、audit；磁盘新增而前端还没有的章节也不允许被旧快照删掉。
 pub fn merge_pipeline_owned_fields(disk: &Story, incoming: &mut Story) {
     for item in incoming.outline.iter_mut() {
         if let Some(d) = disk.outline.iter().find(|o| o.id == item.id) {
@@ -673,6 +673,8 @@ pub fn merge_pipeline_owned_fields(disk: &Story, incoming: &mut Story) {
     incoming.foreshadows = disk.foreshadows.clone();
     incoming.memory = disk.memory.clone();
     incoming.character_states = disk.character_states.clone();
+    // v4.1：人物关系由独立命令直接落盘，前端旧快照里通常是空的；不以磁盘为准会被整书保存清空
+    incoming.character_relations = disk.character_relations.clone();
     incoming.audit = disk.audit.clone();
     // v2.9.8：封面由服务端写入（cover.rs），前端生成后不重载 story——
     // 不以磁盘为准的话，下一次任意 story 级保存会把封面写回 None（文件还在但书架/EPUB 不显示）
@@ -1492,11 +1494,86 @@ pub fn get_data_dir(state: State<'_, AppState>) -> Result<String, String> {
     Ok(state.data_dir().to_string_lossy().to_string())
 }
 
+/* ---------- v4.1.1：可更改的数据目录 ---------- */
+
+/// 自定义数据目录指针文件名（存放在系统 AppData，不随数据目录移动）
+const DATA_DIR_POINTER: &str = "data-dir.txt";
+
+/// 指针文件路径：始终位于系统 AppData，切换数据目录后仍能找回用户选择
+pub(crate) fn data_dir_pointer(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(DATA_DIR_POINTER)
+}
+
+/// 读取用户自定义的数据目录（release 启动时优先使用；debug 不读指针，仅测试使用）
+#[cfg_attr(debug_assertions, allow(dead_code))]
+pub(crate) fn read_data_dir_pointer(app_data_dir: &Path) -> Option<PathBuf> {
+    let raw = fs::read_to_string(data_dir_pointer(app_data_dir)).ok()?;
+    let text = raw.trim();
+    if text.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(text))
+}
+
+/// 递归复制数据目录（跳过 debug 下的 WebView2 缓存 appdata/，避免把浏览器缓存搬走）
+fn copy_data_dir(src: &Path, dst: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(src).map_err(|e| format!("读取旧数据目录失败：{e}"))? {
+        let entry = entry.map_err(|e| format!("读取旧数据目录条目失败：{e}"))?;
+        let name = entry.file_name();
+        if name.to_string_lossy() == "appdata" {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        if from.is_dir() {
+            fs::create_dir_all(&to).map_err(|e| format!("创建子目录失败：{e}"))?;
+            copy_data_dir(&from, &to)?;
+        } else {
+            fs::copy(&from, &to).map_err(|e| format!("复制文件失败 {from:?} → {to:?}：{e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// 切换数据目录：校验目标为空目录 → 复制现有数据 → 持久化指针 → 切换内存状态。
+/// 旧目录保留作为备份；前端负责在切换前关闭当前书籍并刷新书架/配置。
 #[tauri::command]
-pub fn set_data_dir(state: State<'_, AppState>, path: String) -> Result<(), String> {
-    let p = PathBuf::from(&path);
-    fs::create_dir_all(p.join("novels")).map_err(|e| format!("目录创建失败：{e}"))?;
-    *state.data_dir.lock().unwrap() = p;
+pub fn set_data_dir(state: State<'_, AppState>, app: AppHandle, path: String) -> Result<(), String> {
+    let text = path.trim();
+    if text.is_empty() {
+        return Err("数据目录不能为空".into());
+    }
+    let target = PathBuf::from(text);
+    let current = state.data_dir();
+    if target == current {
+        return Ok(());
+    }
+    fs::create_dir_all(&target).map_err(|e| format!("目录创建失败：{e}"))?;
+    let src_abs = fs::canonicalize(&current).map_err(|e| format!("解析当前数据目录失败：{e}"))?;
+    let dst_abs = fs::canonicalize(&target).map_err(|e| format!("解析目标目录失败：{e}"))?;
+    if dst_abs.starts_with(&src_abs) {
+        return Err("新目录不能位于当前数据目录内部".into());
+    }
+    let empty = fs::read_dir(&dst_abs)
+        .map_err(|e| format!("读取目标目录失败：{e}"))?
+        .next()
+        .is_none();
+    if !empty {
+        return Err("目标目录必须为空，请新建一个空文件夹".into());
+    }
+    // 先复制再切换：任何一步失败都保持原目录继续可用
+    copy_data_dir(&current, &dst_abs)?;
+    // release 才持久化指针（debug 固定使用项目 data/，避免把开发库指到正式目录）
+    if !cfg!(debug_assertions) {
+        let app_dir = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| format!("解析 AppData 目录失败：{e}"))?;
+        fs::create_dir_all(&app_dir).map_err(|e| format!("创建 AppData 目录失败：{e}"))?;
+        fs::write(data_dir_pointer(&app_dir), dst_abs.to_string_lossy().as_bytes())
+            .map_err(|e| format!("保存数据目录设置失败：{e}"))?;
+    }
+    *state.data_dir.lock().unwrap() = dst_abs;
     Ok(())
 }
 
@@ -1644,7 +1721,7 @@ pub fn restore_chapter_backup(state: State<'_, AppState>, book_id: String, chapt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{ChapterMeta, ForeshadowItem, Volume};
+    use crate::types::{ChapterMeta, CharacterRelation, ForeshadowItem, Volume};
     /// 为每个测试创建独立临时目录，测试结束自动清理
     struct TempDir(PathBuf);
     impl TempDir {
@@ -2824,6 +2901,15 @@ mod tests {
             ..Default::default()
         }];
         disk.memory.scene_summaries = vec![crate::types::MemoryEntry { key: "ch1".into(), text: "第一章摘要".into() }];
+        // v4.1：关系由关系命令直接写盘，前端旧快照不含它
+        disk.character_relations = vec![CharacterRelation {
+            id: "rel-1".into(),
+            from: "林惊尘".into(),
+            to: "苏晚".into(),
+            kind: "盟友".into(),
+            note: "同门".into(),
+            created_at: "2026-12-07T00:00:00Z".into(),
+        }];
 
         // 前端旧快照：没有 chapterId、字数为 0、只有 ch1，但书名/要点是用户手改的
         let mut incoming = Story::default();
@@ -2844,6 +2930,8 @@ mod tests {
         assert_eq!(incoming.volumes[0].chapters[0].title, "第一章（改名）");
         assert!(incoming.volumes[0].chapters.iter().any(|c| c.id == "ch2"), "磁盘新增章节不被旧快照删掉");
         assert_eq!(incoming.memory.scene_summaries.len(), 1, "记忆以磁盘为准");
+        assert_eq!(incoming.character_relations.len(), 1, "人物关系以磁盘为准，不被旧快照清空");
+        assert_eq!(incoming.character_relations[0].id, "rel-1");
         assert_eq!(incoming.volumes[0].title, "第一卷（改名）", "卷名保留前端");
     }
 
@@ -2944,5 +3032,36 @@ mod tests {
         fs::write(book_dir.join("story.json"), r#"{"title":"旧书"}"#).unwrap();
         let story = load_story_from(tmp.path(), "book-xyz").unwrap();
         assert_eq!(story.id, "book-xyz", "id 以目录名回填，不再是 unknown");
+    }
+
+    /* ----- v4.1.1：可更改的数据目录 ----- */
+
+    /// 切换目录时复制数据，跳过 debug 下的 WebView2 缓存
+    #[test]
+    fn test_copy_data_dir_copies_books_and_skips_webview_cache() {
+        let src = TempDir::new("datadir-src");
+        let dst = TempDir::new("datadir-dst");
+        fs::write(src.path().join("config.json"), b"{}").unwrap();
+        let book_dir = books_dir(src.path()).join("book-1");
+        fs::create_dir_all(&book_dir).unwrap();
+        fs::write(book_dir.join("story.json"), b"{\"id\":\"book-1\"}").unwrap();
+        fs::create_dir_all(src.path().join("appdata").join("cache")).unwrap();
+        fs::write(src.path().join("appdata").join("cache").join("x.bin"), b"cache").unwrap();
+
+        copy_data_dir(src.path(), dst.path()).unwrap();
+
+        assert!(dst.path().join("config.json").exists(), "配置文件应复制");
+        assert!(dst.path().join("novels/book-1/story.json").exists(), "书籍应复制");
+        assert!(!dst.path().join("appdata").exists(), "WebView2 缓存不应复制");
+    }
+
+    /// 自定义数据目录指针可写入并读回（release 启动时据此恢复目录）
+    #[test]
+    fn test_data_dir_pointer_roundtrip() {
+        let tmp = TempDir::new("datadir-pointer");
+        assert!(read_data_dir_pointer(tmp.path()).is_none(), "无指针时返回 None");
+        let custom = tmp.path().join("custom-data");
+        fs::write(data_dir_pointer(tmp.path()), custom.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(read_data_dir_pointer(tmp.path()), Some(custom));
     }
 }
