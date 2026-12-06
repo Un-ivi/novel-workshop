@@ -14,9 +14,21 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
  */
 let useStore: typeof import('./store')['useStore']
 let saveStory: ReturnType<typeof vi.fn>
+let loadChapter: ReturnType<typeof vi.fn>
+let saveChapter: ReturnType<typeof vi.fn>
+let restoreChapterBackup: ReturnType<typeof vi.fn>
+let listCharacterRelations: ReturnType<typeof vi.fn>
+let saveCharacterRelation: ReturnType<typeof vi.fn>
+let deleteCharacterRelation: ReturnType<typeof vi.fn>
 
 beforeAll(async () => {
   saveStory = vi.fn().mockResolvedValue(undefined)
+  loadChapter = vi.fn(async () => '磁盘正文')
+  saveChapter = vi.fn(async () => ({ wordCount: 4, savedAt: '2026-12-07T00:00:00.000Z' }))
+  restoreChapterBackup = vi.fn(async () => '恢复后的正文')
+  listCharacterRelations = vi.fn(async () => [])
+  saveCharacterRelation = vi.fn(async () => [])
+  deleteCharacterRelation = vi.fn(async () => [])
   // store 模块加载即读取 localStorage / 运行时调用 window.api，node 环境下先补桩
   ;(globalThis as unknown as { localStorage: unknown }).localStorage = {
     getItem: () => null,
@@ -24,7 +36,15 @@ beforeAll(async () => {
     removeItem: () => {}
   }
   ;(globalThis as unknown as { window: unknown }).window = {
-    api: { saveStory },
+    api: {
+      saveStory,
+      loadChapter,
+      saveChapter,
+      restoreChapterBackup,
+      listCharacterRelations,
+      saveCharacterRelation,
+      deleteCharacterRelation
+    },
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout
   }
@@ -89,5 +109,126 @@ describe('store 故事圣经 / 三级大纲动作', () => {
   it('setVolumeOutline 卷不存在时不落盘', async () => {
     await useStore.getState().setVolumeOutline('missing', '内容')
     expect(saveStory).not.toHaveBeenCalled()
+  })
+})
+
+/* ---------- v4.1：写作关键链路 + 人物关系 ---------- */
+
+const chapterStory = () => ({
+  ...baseStory(),
+  volumes: [
+    {
+      id: 'v1',
+      title: '第一卷',
+      outline: '',
+      chapters: [
+        { id: 'c1', title: '第一章', wordCount: 0 },
+        { id: 'c2', title: '第二章', wordCount: 0 }
+      ]
+    }
+  ]
+})
+
+describe('store 写作关键链路', () => {
+  beforeEach(() => {
+    saveStory.mockClear()
+    loadChapter.mockClear()
+    saveChapter.mockClear()
+    restoreChapterBackup.mockClear()
+    saveChapter.mockResolvedValue({ wordCount: 4, savedAt: '2026-12-07T00:00:00.000Z' })
+    useStore.setState({
+      story: chapterStory() as never,
+      chapterId: 'c1',
+      chapterTitle: '第一章',
+      titleDraft: '第一章',
+      content: '磁盘正文',
+      savedContent: '磁盘正文',
+      historyChapterId: null
+    })
+  })
+
+  it('selectChapter 载入目标章正文并同步标题', async () => {
+    await useStore.getState().selectChapter('c2')
+    expect(loadChapter).toHaveBeenCalledWith('book-1', 'c2')
+    const st = useStore.getState()
+    expect(st.chapterId).toBe('c2')
+    expect(st.chapterTitle).toBe('第二章')
+    expect(st.content).toBe('磁盘正文')
+    expect(st.savedContent).toBe('磁盘正文')
+  })
+
+  it('setContent 后 persist 落盘并回写字数与已保存内容', async () => {
+    useStore.getState().setContent('新的正文内容')
+    await useStore.getState().persist()
+    expect(saveChapter).toHaveBeenCalledWith('book-1', 'c1', '新的正文内容')
+    const st = useStore.getState()
+    expect(st.savedContent).toBe('新的正文内容')
+    const chapter = st.story?.volumes[0].chapters.find((c) => c.id === 'c1')
+    expect(chapter?.wordCount).toBe(4)
+  })
+
+  it('persist 在内容未变时不调用保存', async () => {
+    await useStore.getState().persist()
+    expect(saveChapter).not.toHaveBeenCalled()
+  })
+
+  it('openHistory / closeHistory 控制历史面板章节', () => {
+    useStore.getState().openHistory('c1')
+    expect(useStore.getState().historyChapterId).toBe('c1')
+    useStore.getState().closeHistory()
+    expect(useStore.getState().historyChapterId).toBeNull()
+  })
+
+  it('restoreChapterVersion 先落盘脏缓冲再恢复，并同步正文与字数', async () => {
+    useStore.getState().setContent('未保存的修改')
+    const ok = await useStore.getState().restoreChapterVersion('c1', 'backup-1.md')
+    expect(ok).toBe(true)
+    // 恢复前把脏缓冲落盘（捕获用户最新内容）
+    expect(saveChapter).toHaveBeenCalledWith('book-1', 'c1', '未保存的修改')
+    expect(restoreChapterBackup).toHaveBeenCalledWith('book-1', 1, 'backup-1.md')
+    const st = useStore.getState()
+    expect(st.content).toBe('恢复后的正文')
+    expect(st.savedContent).toBe('恢复后的正文')
+  })
+
+  it('restoreChapterVersion 章节不存在时直接返回 false', async () => {
+    const ok = await useStore.getState().restoreChapterVersion('missing', 'backup-1.md')
+    expect(ok).toBe(false)
+    expect(restoreChapterBackup).not.toHaveBeenCalled()
+  })
+})
+
+describe('store 人物关系（v4.1）', () => {
+  beforeEach(() => {
+    listCharacterRelations.mockReset()
+    saveCharacterRelation.mockReset()
+    deleteCharacterRelation.mockReset()
+    useStore.setState({ story: chapterStory() as never, characterRelations: [] })
+  })
+
+  it('loadCharacterRelations 读取当前书关系，失败时置空', async () => {
+    const relation = { id: 'r1', from: '甲', to: '乙', kind: '盟友', note: '', createdAt: '' }
+    listCharacterRelations.mockResolvedValueOnce([relation])
+    await useStore.getState().loadCharacterRelations()
+    expect(listCharacterRelations).toHaveBeenCalledWith('book-1')
+    expect(useStore.getState().characterRelations).toEqual([relation])
+
+    listCharacterRelations.mockRejectedValueOnce('boom')
+    useStore.setState({ characterRelations: [relation] as never })
+    await useStore.getState().loadCharacterRelations()
+    expect(useStore.getState().characterRelations).toEqual([])
+  })
+
+  it('saveCharacterRelation / removeCharacterRelation 用返回值刷新列表', async () => {
+    const relation = { id: 'r1', from: '甲', to: '乙', kind: '敌对', note: '宿敌', createdAt: '' }
+    saveCharacterRelation.mockResolvedValueOnce([relation])
+    await useStore.getState().saveCharacterRelation(relation)
+    expect(saveCharacterRelation).toHaveBeenCalledWith('book-1', relation)
+    expect(useStore.getState().characterRelations).toEqual([relation])
+
+    deleteCharacterRelation.mockResolvedValueOnce([])
+    await useStore.getState().removeCharacterRelation('r1')
+    expect(deleteCharacterRelation).toHaveBeenCalledWith('book-1', 'r1')
+    expect(useStore.getState().characterRelations).toEqual([])
   })
 })

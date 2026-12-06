@@ -465,7 +465,7 @@ pub fn read_json_salvage<T: serde::de::DeserializeOwned>(file: &Path) -> Option<
     }
 }
 
-fn now_iso() -> String {
+pub(crate) fn now_iso() -> String {
     Utc::now().to_rfc3339()
 }
 
@@ -602,6 +602,7 @@ pub fn create_book(state: State<'_, AppState>, title: String) -> Result<Story, S
         cover: None,
         bible: Default::default(),
         book_outline: String::new(),
+        character_relations: vec![],
     };
     save_story_to(&dir, &mut story)?;
     Ok(story)

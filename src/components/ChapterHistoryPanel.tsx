@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useStore, wordCount } from '../store'
 import type { ChapterBackupInfo } from '../shared/types'
 import { Icon, useEscape } from './Common'
+import DiffPanel from './DiffPanel'
 
 const fmtTs = (ts: string): string => ts.replace('T', ' ').slice(0, 19)
 
@@ -11,13 +12,29 @@ export default function ChapterHistoryPanel() {
   const chapterId = useStore((s) => s.historyChapterId)
   const closeHistory = useStore((s) => s.closeHistory)
   const restoreChapterVersion = useStore((s) => s.restoreChapterVersion)
-  // v2.9.6：标题一直写着「Esc 退出」，此前从未实现
-  useEscape(closeHistory)
+  // v4.1：备份 vs 当前正文对比（只读；仅当前章可用）
+  const currentChapterId = useStore((s) => s.chapterId)
+  const currentContent = useStore((s) => s.content)
   const [backups, setBackups] = useState<ChapterBackupInfo[] | null>(null)
   const [preview, setPreview] = useState<{ fileName: string; text: string; timestamp: string } | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [restoring, setRestoring] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [diff, setDiff] = useState<{ timestamp: string; text: string } | null>(null)
+
+  // 切换目标章时清掉上一章的对比态，避免重开面板时残留旧 diff
+  useEffect(() => {
+    setDiff(null)
+  }, [chapterId])
+
+  const handleClose = () => {
+    setDiff(null)
+    closeHistory()
+  }
+  // v2.9.6：标题一直写着「Esc 退出」，此前从未实现；v4.1：diff 打开时 Esc 只关 diff
+  useEscape(() => {
+    if (!diff) handleClose()
+  })
 
   const meta =
     story && chapterId ? story.volumes.flatMap((v) => v.chapters).find((c) => c.id === chapterId) : undefined
@@ -66,7 +83,7 @@ export default function ChapterHistoryPanel() {
     try {
       const ok = await restoreChapterVersion(chapterId, fileName)
       if (ok) {
-        closeHistory()
+        handleClose()
       } else {
         setError('恢复失败')
       }
@@ -78,9 +95,10 @@ export default function ChapterHistoryPanel() {
   }
 
   return (
+    <>
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6"
-      onClick={closeHistory}
+      onClick={handleClose}
       role="dialog"
       aria-modal="true"
       aria-label="章节历史版本"
@@ -99,8 +117,8 @@ export default function ChapterHistoryPanel() {
             </span>
           </div>
           <button
-            onClick={closeHistory}
-            title="关闭（Esc 退出沉浸模式之外的面板）"
+            onClick={handleClose}
+            title="关闭（Esc）"
             className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--dim)] transition-colors hover:bg-[var(--panel2)] hover:text-[var(--text)]"
           >
             ✕
@@ -154,9 +172,20 @@ export default function ChapterHistoryPanel() {
             )}
             {!previewLoading && preview && (
               <>
-                <p className="mb-3 text-[11px] text-[var(--dim)]">
-                  预览 {fmtTs(preview.timestamp)} · {wordCount(preview.text).toLocaleString()} 字（只读）
-                </p>
+                <div className="mb-3 flex items-center justify-between gap-3">
+                  <p className="min-w-0 text-[11px] text-[var(--dim)]">
+                    预览 {fmtTs(preview.timestamp)} · {wordCount(preview.text).toLocaleString()} 字（只读）
+                  </p>
+                  {chapterId === currentChapterId && (
+                    <button
+                      onClick={() => setDiff({ timestamp: preview.timestamp, text: preview.text })}
+                      title="以只读双栏对比这份备份与当前正文（含未保存改动）"
+                      className="shrink-0 rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] font-medium text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                    >
+                      与当前正文对比
+                    </button>
+                  )}
+                </div>
                 <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-[var(--text)]">
                   {preview.text}
                 </pre>
@@ -166,5 +195,18 @@ export default function ChapterHistoryPanel() {
         </div>
       </div>
     </div>
+    {/* v4.1：备份 vs 当前正文（只读；渲染在历史面板之后以保证盖在其上） */}
+    {diff && (
+      <DiffPanel
+        open
+        draft={diff.text}
+        current={currentContent}
+        chapterTitle={meta?.title ?? '当前章节'}
+        leftTitle={`备份 ${fmtTs(diff.timestamp)}`}
+        rightTitle="当前正文"
+        onClose={() => setDiff(null)}
+      />
+    )}
+    </>
   )
 }

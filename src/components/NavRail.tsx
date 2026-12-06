@@ -17,6 +17,7 @@ const NAV: { key: View; icon: string; label: string; short: string }[] = [
   { key: 'outline', icon: 'outline', label: '灵感 · 大纲', short: '大纲' },
   { key: 'foreshadow', icon: 'web', label: '伏笔登记表', short: '伏笔' },
   { key: 'characters', icon: 'users', label: '人物状态', short: '人物' },
+  { key: 'storymap', icon: 'web', label: '故事地图', short: '地图' },
   { key: 'audit', icon: 'shield', label: '一致性审计', short: '审计' },
   { key: 'analysis', icon: 'book', label: '书籍分析', short: '分析' },
   { key: 'stylecard', icon: 'stylecard', label: '拆书风格卡', short: '风格' },
@@ -55,7 +56,7 @@ export default function NavRail() {
         <Icon name="spark" size={20} />
       </button>
 
-      <div className="flex flex-1 flex-col items-center gap-1">
+      <div className="flex min-h-0 flex-1 flex-col items-center gap-1 overflow-y-auto">
         {NAV.map((item) => {
           const active = view === item.key
           return (

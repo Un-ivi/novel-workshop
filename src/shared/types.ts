@@ -153,6 +153,8 @@ export interface Story {
   bible?: StoryBible
   /** v3.2 全书大纲（三级大纲第一级；旧稿缺省为空） */
   bookOutline?: string
+  /** v4.1 人物关系边（故事地图；旧稿缺省为空） */
+  characterRelations?: CharacterRelation[]
 }
 
 /* ----- v2.6 多书世界观共享 ----- */
@@ -276,6 +278,19 @@ export interface CharacterState {
   emotion: string
   /** 最后更新的章（全书序号，1 起；0 = 手动录入未关联章节） */
   updatedChapter: number
+}
+
+/** 人物关系边（v4.1 故事地图；手动维护，仅展示与参考，不参与 prompt 注入） */
+export interface CharacterRelation {
+  id: string
+  /** 起点人物（CharacterState.name） */
+  from: string
+  /** 终点人物 */
+  to: string
+  /** 关系类型：师徒 / 亲属 / 盟友 / 敌对 / 爱慕 / 其他 */
+  kind: string
+  note: string
+  createdAt: string
 }
 
 /* ----- 知识库 ----- */
@@ -730,6 +745,11 @@ export interface Api {
   listCharacterStates(bookId: string): Promise<CharacterState[]>
   updateCharacterState(bookId: string, character: CharacterState): Promise<CharacterState[]>
   deleteCharacterState(bookId: string, name: string): Promise<CharacterState[]>
+
+  /* ----- v4.1：人物关系（故事地图） ----- */
+  listCharacterRelations(bookId: string): Promise<CharacterRelation[]>
+  saveCharacterRelation(bookId: string, relation: CharacterRelation): Promise<CharacterRelation[]>
+  deleteCharacterRelation(bookId: string, id: string): Promise<CharacterRelation[]>
 
   /* ----- 流水线/伏笔事件订阅（v2） ----- */
   onPipelineStage(listener: (e: PipelineStageEvent) => void): () => void

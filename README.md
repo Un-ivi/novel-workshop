@@ -80,6 +80,7 @@ cd src-tauri && cargo test
 
 - [4.0 发布说明](docs/RELEASE-NOTES-v4.0.md)
 - [4.0.1 发布说明](docs/RELEASE-NOTES-v4.0.1.md)
+- [4.1.0 发布说明](docs/RELEASE-NOTES-v4.1.0.md)
 - [4.0 阶段审查报告](docs/STAGE-REVIEW-v4.0.md)
 
 ## 许可证

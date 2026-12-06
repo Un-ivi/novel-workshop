@@ -12,6 +12,7 @@ import SettingsView from './components/SettingsView'
 import ForeshadowView from './components/ForeshadowView'
 import InspirationBox from './components/InspirationBox'
 import CharacterStateView from './components/CharacterStateView'
+import StoryMapView from './components/StoryMapView'
 import AuditView from './components/AuditView'
 import BookAnalysisView from './components/BookAnalysisView'
 import StyleAnalyzeView from './components/StyleAnalyzeView'
@@ -93,6 +94,8 @@ export default function App() {
         return <ForeshadowView />
       case 'characters':
         return <CharacterStateView />
+      case 'storymap':
+        return <StoryMapView />
       case 'audit':
         return <AuditView />
       case 'analysis':

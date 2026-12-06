@@ -9,6 +9,7 @@ import type {
   BookMeta,
   BudgetOverview,
   CardKind,
+  CharacterRelation,
   CharacterState,
   ForeshadowItem,
   FollowupResult,
@@ -65,6 +66,7 @@ export type View =
   | 'foreshadow'
   | 'inspiration'
   | 'characters'
+  | 'storymap'
   | 'audit'
   | 'analysis'
   | 'stylecard'
@@ -126,6 +128,8 @@ interface State {
   /* ----- v2.1：人物状态机 ----- */
   /** 当前书的人物状态表 */
   characterStates: CharacterState[]
+  /** v4.1：当前书的人物关系（故事地图用） */
+  characterRelations: CharacterRelation[]
   /* ----- v2.1：钩子挑选卡 ----- */
   /** 挑选卡对应的章节（流水线完成时自动设置；也可从章详情指定） */
   hookPickerChapterId: string | null
@@ -280,6 +284,10 @@ interface State {
   loadCharacterStates(): Promise<void>
   saveCharacterState(state: CharacterState): Promise<void>
   removeCharacterState(name: string): Promise<void>
+  /* ----- v4.1：人物关系（故事地图） ----- */
+  loadCharacterRelations(): Promise<void>
+  saveCharacterRelation(relation: CharacterRelation): Promise<void>
+  removeCharacterRelation(id: string): Promise<void>
   /* ----- v2.2：全书一致性审计 ----- */
   runAudit(scope: 'whole' | 'volume', volumeIdx?: number): Promise<boolean>
   abortAudit(): void
@@ -445,6 +453,7 @@ export const useStore = create<State>()((set, get) => ({
   pipelineLog: [],
   fsScanning: false,
   characterStates: [],
+  characterRelations: [],
   hookPickerChapterId: null,
   hookPickerVisible: false,
   auditRunning: false,
@@ -1240,6 +1249,30 @@ export const useStore = create<State>()((set, get) => ({
     set({ characterStates: await window.api.deleteCharacterState(story.id, name) })
   },
 
+  /* ----- v4.1：人物关系（故事地图） ----- */
+
+  async loadCharacterRelations() {
+    const { story } = get()
+    if (!story) return
+    try {
+      set({ characterRelations: await window.api.listCharacterRelations(story.id) })
+    } catch {
+      set({ characterRelations: [] })
+    }
+  },
+
+  async saveCharacterRelation(relation) {
+    const { story } = get()
+    if (!story) return
+    set({ characterRelations: await window.api.saveCharacterRelation(story.id, relation) })
+  },
+
+  async removeCharacterRelation(id) {
+    const { story } = get()
+    if (!story) return
+    set({ characterRelations: await window.api.deleteCharacterRelation(story.id, id) })
+  },
+
   /* ----- v2.2：全书一致性审计 ----- */
 
   async runAudit(scope, volumeIdx) {
@@ -1953,6 +1986,7 @@ export const useStore = create<State>()((set, get) => ({
     })
     // 非关键数据载入失败不阻塞开书（此前 await，人物状态接口失败会让 openBook 整体 reject）
     void get().loadCharacterStates().catch(() => {})
+    void get().loadCharacterRelations().catch(() => {})
     void get().loadStylecards()
     void get().loadDailyGoal()
     void get().loadRevisions()
@@ -1976,6 +2010,7 @@ export const useStore = create<State>()((set, get) => ({
       lastSavedAt: null,
       view: 'shelf',
       characterStates: [],
+      characterRelations: [],
       hookPickerChapterId: null,
       hookPickerVisible: false,
       auditRunning: false,

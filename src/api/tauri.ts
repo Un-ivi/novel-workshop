@@ -23,6 +23,7 @@ import type {
   BookMeta,
   ChapterBackupInfo,
   CharacterState,
+  CharacterRelation,
   CharactersUpdatedEvent,
   CostEstimate,
   CoverResult,
@@ -310,6 +311,14 @@ const api: Api = {
     invoke<CharacterState[]>('update_character_state', { bookId, character }),
   deleteCharacterState: (bookId, name) =>
     invoke<CharacterState[]>('delete_character_state', { bookId, name }),
+
+  /* ----- v4.1：人物关系（故事地图） ----- */
+  listCharacterRelations: (bookId) =>
+    invoke<CharacterRelation[]>('list_character_relations', { bookId }),
+  saveCharacterRelation: (bookId, relation) =>
+    invoke<CharacterRelation[]>('save_character_relation', { bookId, relation }),
+  deleteCharacterRelation: (bookId, id) =>
+    invoke<CharacterRelation[]>('delete_character_relation', { bookId, id }),
 
   /* ----- 事件订阅 ----- */
   onPipelineStage: (listener) => on<PipelineStageEvent>('pipeline://stage', listener),

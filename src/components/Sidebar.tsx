@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store'
 import BlueprintViewer from './BlueprintViewer'
 
@@ -39,6 +39,12 @@ export default function Sidebar() {
     return days >= Math.max(1, backupSettings.archiveReminderDays)
   })()
 
+  /* v4.1：整书字数缓存（长书每次渲染都 flatMap+reduce 会拖慢章节目录） */
+  const totalWords = useMemo(
+    () => (story ? story.volumes.flatMap((v) => v.chapters).reduce((n, c) => n + c.wordCount, 0) : 0),
+    [story]
+  )
+
   if (!story) return null
 
   const handleAddVolume = async () => {
@@ -64,7 +70,7 @@ export default function Sidebar() {
             蓝图
           </button>
           <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--accent)]">
-            {story.volumes.flatMap((v) => v.chapters).reduce((n, c) => n + c.wordCount, 0).toLocaleString()} 字
+            {totalWords.toLocaleString()} 字
           </span>
         </div>
       </div>
@@ -94,7 +100,16 @@ export default function Sidebar() {
           // 全书连续章号：本卷第一章 = 前面所有卷章节数之和 + 1（与蓝图页编号一致）
           const volumeOffset = story.volumes.slice(0, vi).reduce((n, v) => n + v.chapters.length, 0)
           return (
-          <section key={volume.id} className="animate-fade mb-4" style={{ animationDelay: `${vi * 0.06}s` }}>
+          <section
+            key={volume.id}
+            className="animate-fade mb-4"
+            style={{
+              animationDelay: `${vi * 0.06}s`,
+              // v4.1：长书目录离屏卷跳过布局/绘制（滚到附近再渲染）
+              contentVisibility: 'auto',
+              containIntrinsicSize: '240px'
+            }}
+          >
             <div className="group/vol flex items-center justify-between px-2.5 py-1.5">
               <span className="flex items-center gap-1.5 text-xs font-bold tracking-wide text-[var(--dim)]">
                 <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)] opacity-60" />

@@ -153,6 +153,10 @@ macro_rules! app_handlers {
             characters::list_character_states,
             characters::update_character_state,
             characters::delete_character_state,
+            // v4.1：人物关系（故事地图）
+            characters::list_character_relations,
+            characters::save_character_relation,
+            characters::delete_character_relation,
             // v2.3：书籍分析
             analysis::analyze_book,
             analysis::analysis_abort,

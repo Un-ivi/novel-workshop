@@ -70,12 +70,18 @@ export default function DiffPanel({
   draft,
   current,
   chapterTitle,
+  leftTitle = '初稿',
+  rightTitle = '终稿',
   onClose
 }: {
   open: boolean
   draft: string
   current: string
   chapterTitle: string
+  /** 左栏标题（v4.1：历史备份对比时为「备份 <时间>」） */
+  leftTitle?: string
+  /** 右栏标题（v4.1：历史备份对比时为「当前正文」） */
+  rightTitle?: string
   onClose(): void
 }) {
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
@@ -119,7 +125,7 @@ export default function DiffPanel({
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-5 py-3">
           <h3 className="flex items-center gap-2 text-sm font-bold">
             <Icon name="history" size={15} className="text-[var(--accent)]" />
-            初稿 vs 终稿 · {chapterTitle}
+            {leftTitle} vs {rightTitle} · {chapterTitle}
             <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
               +{added} / −{removed} · 相同 {stats.same} 行
             </span>
@@ -135,8 +141,8 @@ export default function DiffPanel({
 
         {/* 双栏表头 */}
         <div className="flex shrink-0 border-b border-[var(--border)] text-[11px] font-semibold text-[var(--dim)]">
-          <div className="flex-1 border-r border-[var(--border)] px-4 py-1.5">初稿（只读）</div>
-          <div className="flex-1 px-4 py-1.5">终稿（当前正文）</div>
+          <div className="flex-1 border-r border-[var(--border)] px-4 py-1.5">{leftTitle}（只读）</div>
+          <div className="flex-1 px-4 py-1.5">{rightTitle}</div>
         </div>
 
         {/* 双栏内容 */}
@@ -152,7 +158,7 @@ export default function DiffPanel({
         </div>
 
         <p className="shrink-0 border-t border-[var(--border)] px-5 py-2 text-[10px] text-[var(--dim)] opacity-70">
-          对比面板为只读视图，不会修改初稿或正文；Esc 或点击遮罩关闭。
+          对比面板为只读视图，不会修改任一版本；Esc 或点击遮罩关闭。
         </p>
       </div>
     </div>

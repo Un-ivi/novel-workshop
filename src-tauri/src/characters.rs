@@ -13,7 +13,7 @@ use crate::llm;
 use crate::prompt;
 use crate::state::AppState;
 use crate::storage;
-use crate::types::CharacterState;
+use crate::types::{CharacterRelation, CharacterState};
 
 /// 注入上限：状态表过长会挤占 prompt 预算，按最近更新优先截断
 const INJECTION_LIMIT: usize = 15;
@@ -258,6 +258,101 @@ pub fn delete_character_state(
         .retain(|c| c.name != name && !c.aliases.iter().any(|a| a == &name));
     storage::save_story_to(&dir, &mut story)?;
     Ok(story.character_states)
+}
+
+/* ----- v4.1：人物关系（故事地图） ----- */
+
+/// 规范化并校验一条关系：去空白、拒绝空端点/自环、为空 id 生成新 id。
+/// created_at 不在此处补——更新既有关系时由 apply_save_relation 保留原创建时间。
+pub fn normalize_relation(mut relation: CharacterRelation) -> Result<CharacterRelation, String> {
+    relation.id = relation.id.trim().to_string();
+    relation.from = relation.from.trim().to_string();
+    relation.to = relation.to.trim().to_string();
+    relation.kind = relation.kind.trim().to_string();
+    relation.note = relation.note.trim().to_string();
+    relation.created_at = relation.created_at.trim().to_string();
+    if relation.from.is_empty() || relation.to.is_empty() {
+        return Err("关系双方不能为空".into());
+    }
+    if relation.from == relation.to {
+        return Err("不能建立人物与自己的关系".into());
+    }
+    if relation.kind.is_empty() {
+        relation.kind = "其他".into();
+    }
+    if relation.id.is_empty() {
+        relation.id = uuid::Uuid::new_v4().to_string();
+    }
+    Ok(relation)
+}
+
+/// 关系表 upsert（纯函数）：
+/// - 同 id → 覆盖字段并保留原 created_at
+/// - 新边命中「同类型同无向边」→ 更新该边，避免重复
+/// - 否则追加（created_at 为空时补当前时间）
+pub fn apply_save_relation(
+    list: &mut Vec<CharacterRelation>,
+    relation: CharacterRelation,
+) -> Result<(), String> {
+    let mut rel = normalize_relation(relation)?;
+    if let Some(idx) = list.iter().position(|r| r.id == rel.id) {
+        rel.created_at = list[idx].created_at.clone();
+        list[idx] = rel;
+        return Ok(());
+    }
+    let duplicate = list.iter().position(|r| {
+        r.kind == rel.kind
+            && ((r.from == rel.from && r.to == rel.to) || (r.from == rel.to && r.to == rel.from))
+    });
+    if let Some(idx) = duplicate {
+        list[idx].from = rel.from;
+        list[idx].to = rel.to;
+        list[idx].note = rel.note;
+        return Ok(());
+    }
+    if rel.created_at.is_empty() {
+        rel.created_at = storage::now_iso();
+    }
+    list.push(rel);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn list_character_relations(
+    state: State<'_, AppState>,
+    book_id: String,
+) -> Result<Vec<CharacterRelation>, String> {
+    Ok(storage::load_story_from(&state.data_dir(), &book_id)?.character_relations)
+}
+
+/// 新建/更新一条人物关系，返回更新后的完整关系表
+#[tauri::command]
+pub fn save_character_relation(
+    state: State<'_, AppState>,
+    book_id: String,
+    relation: CharacterRelation,
+) -> Result<Vec<CharacterRelation>, String> {
+    let dir = state.data_dir();
+    let _g = storage::write_lock();
+    let mut story = storage::load_story_from(&dir, &book_id)?;
+    apply_save_relation(&mut story.character_relations, relation)?;
+    storage::save_story_to(&dir, &mut story)?;
+    Ok(story.character_relations)
+}
+
+/// 删除一条人物关系，返回更新后的完整关系表
+#[tauri::command]
+pub fn delete_character_relation(
+    state: State<'_, AppState>,
+    book_id: String,
+    id: String,
+) -> Result<Vec<CharacterRelation>, String> {
+    let dir = state.data_dir();
+    let _g = storage::write_lock();
+    let mut story = storage::load_story_from(&dir, &book_id)?;
+    story.character_relations.retain(|r| r.id != id);
+    storage::save_story_to(&dir, &mut story)?;
+    Ok(story.character_relations)
 }
 
 /* ---------- 单元测试 ---------- */
@@ -538,5 +633,64 @@ mod tests {
 
         let v3: Value = serde_json::from_str(r#"{"name":"  ","location":"x"}"#).unwrap();
         assert!(parse_character(&v3).is_none(), "空名应丢弃");
+    }
+
+    /* ----- v4.1：人物关系 ----- */
+
+    fn relation(id: &str, from: &str, to: &str, kind: &str, note: &str) -> CharacterRelation {
+        CharacterRelation {
+            id: id.into(),
+            from: from.into(),
+            to: to.into(),
+            kind: kind.into(),
+            note: note.into(),
+            created_at: String::new(),
+        }
+    }
+
+    #[test]
+    fn test_normalize_relation_trims_and_fills_defaults() {
+        let r = normalize_relation(relation("  ", " 林惊尘 ", " 苏晚 ", "  ", " 同门 ")).unwrap();
+        assert_eq!(r.from, "林惊尘");
+        assert_eq!(r.to, "苏晚");
+        assert_eq!(r.kind, "其他", "空关系类型应回落为其他");
+        assert_eq!(r.note, "同门");
+        assert!(!r.id.is_empty(), "空 id 应生成新 id");
+    }
+
+    #[test]
+    fn test_normalize_relation_rejects_empty_and_self() {
+        assert!(normalize_relation(relation("", "", "苏晚", "盟友", "")).is_err());
+        assert!(normalize_relation(relation("", "林惊尘", " ", "盟友", "")).is_err());
+        assert!(normalize_relation(relation("", "林惊尘", "林惊尘", "盟友", "")).is_err());
+    }
+
+    #[test]
+    fn test_apply_save_relation_appends_and_dedupes_same_edge() {
+        let mut list = vec![];
+        apply_save_relation(&mut list, relation("", "林惊尘", "苏晚", "师徒", "旧备注")).unwrap();
+        assert_eq!(list.len(), 1);
+        let created = list[0].created_at.clone();
+        assert!(!created.is_empty(), "新边应补创建时间");
+        // 反向同类型边视为同一条，更新备注而非新增
+        apply_save_relation(&mut list, relation("", "苏晚", "林惊尘", "师徒", "新备注")).unwrap();
+        assert_eq!(list.len(), 1, "同类型无向边不应重复");
+        assert_eq!(list[0].note, "新备注");
+        assert_eq!(list[0].created_at, created, "更新不应改创建时间");
+        // 不同关系类型允许并存
+        apply_save_relation(&mut list, relation("", "林惊尘", "苏晚", "敌对", "")).unwrap();
+        assert_eq!(list.len(), 2);
+    }
+
+    #[test]
+    fn test_apply_save_relation_updates_by_id_and_keeps_created_at() {
+        let mut list = vec![];
+        apply_save_relation(&mut list, relation("rel-1", "林惊尘", "苏晚", "师徒", "")).unwrap();
+        let created = list[0].created_at.clone();
+        apply_save_relation(&mut list, relation("rel-1", "林惊尘", "苏晚", "盟友", "改")).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].kind, "盟友");
+        assert_eq!(list[0].note, "改");
+        assert_eq!(list[0].created_at, created, "按 id 更新应保留创建时间");
     }
 }

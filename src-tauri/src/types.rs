@@ -98,6 +98,8 @@ pub struct Story {
     pub bible: StoryBible,
     /// v3.2：全书大纲（三级大纲的第一级；旧 story.json 缺省为空）
     pub book_outline: String,
+    /// v4.1：人物关系边（故事地图；旧 story.json 缺省为空）
+    pub character_relations: Vec<CharacterRelation>,
 }
 
 /* ---------- v2 新增结构 ---------- */
@@ -223,6 +225,21 @@ pub struct CharacterState {
     pub emotion: String,
     /// 最后更新的章（全书序号，从 1 起；0 = 手动录入未关联章节）
     pub updated_chapter: usize,
+}
+
+/// v4.1：人物关系边（故事地图）。手动维护，仅展示与参考，不参与 prompt 注入。
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CharacterRelation {
+    pub id: String,
+    /// 起点人物（CharacterState.name）
+    pub from: String,
+    /// 终点人物
+    pub to: String,
+    /// 关系类型：师徒 / 亲属 / 盟友 / 敌对 / 爱慕 / 其他
+    pub kind: String,
+    pub note: String,
+    pub created_at: String,
 }
 
 /* ---------- 设定卡 / 知识库 / 大纲 / 种子（v1 沿用） ---------- */
