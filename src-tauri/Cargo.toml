@@ -1,0 +1,37 @@
+[package]
+name = "novel-workshop"
+version = "4.0.1"
+description = "小说工坊 v4.0 — Tauri 版"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "rustls-tls"] }
+futures-util = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4"] }
+chrono = "0.4"
+# v2.3：EPUB 导出（N3）
+epub-builder = "0.8"
+# v2.6：整书备份/导入 .nwarc（zip 容器，deflate 压缩；关 aes 等无关特性减小体积）
+zip = { version = "0.6", default-features = false, features = ["deflate"] }
+# v2.6：封面图缩放（长边 ≤ 2048px）与本地导入（png/jpeg/webp）
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# v2.6：images 端点 b64_json 响应解码
+base64 = "0.22"
+
+# v4.0.1（R-02）：Windows DPAPI 加密保存 API Key
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+
+[profile.release]
+strip = true
+lto = true
+codegen-units = 1

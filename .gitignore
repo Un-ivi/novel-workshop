@@ -1,0 +1,26 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+src-tauri/target/
+
+# 本地应用数据（书稿、配置、缓存，严禁提交）
+data/
+
+# 日志与校验产物
+*.log
+.verify-*
+qa-log*.txt
+
+# 环境变量与密钥
+.env
+.env.*
+*.pem
+*.key
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

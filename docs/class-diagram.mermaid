@@ -1,0 +1,14 @@
+classDiagram
+    class ArchiveManifest { +String format +u32 formatVersion +String appVersion +String bookId +String bookName +Vec~String~ entries +String checksum }
+    class Archive { +export_archive(bookId, path, opts) +archive_check(path) CheckResult +import_archive(path, mode, newName) -snapshot_existing(book) -unpack_to_tmp(path) -atomic_replace(tmp, book) }
+    class WorldMeta { +String id +String name +String createdAt }
+    class WorldEntry { +String id +String type +String name +String content +String updatedAt }
+    class WorldRef { +String worldId +Vec~String~ excluded +Option~String~ syncedAt }
+    class Worlds { +world_list/create/delete +world_save_entry/delete_entry +world_mount/unmount/exclude +world_sync(bookId) +world_derive(bookId, worldId, entryId) }
+    class Cover { +cover_generate(bookId, prompt) +cover_import(bookId, srcPath) -resize_le_2048(bytes) }
+    class Story { +Vec~WorldRef~ sharedRefs +Option~String~ cover +Option~String~ styleCardId }
+    Story "n" --> "n" WorldMeta : sharedRefs 挂载
+    WorldMeta "1" --> "*" WorldEntry : entries/
+    Archive --> Storage : 快照/替换
+    Worlds --> Storage : shared-worlds CRUD
+    Cover --> LlmConfig : imageApi 复用加密通道

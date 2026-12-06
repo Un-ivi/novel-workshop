@@ -1,0 +1,415 @@
+@import 'tailwindcss' source(none);
+/* v2.10：显式限定扫描范围——Tailwind v4 默认扫描 cwd 下所有非 gitignore 文件，
+   本项目的 .npm-cache（npm 镜像缓存，数万文件）与 data/（WebView 缓存）不在默认忽略列表，
+   导致 oxide 引擎扫描时栈溢出（vite build StackOverflow）。只扫 src/ 即可 */
+@source './';
+
+/* ============================================================
+   小说工坊 · 设计系统 v2（现代化 + 动效）
+   ============================================================ */
+
+/* ---------- 三主题 CSS 变量 ---------- */
+:root,
+[data-theme='light'] {
+  --bg: #f6f6f9;
+  --panel: #ffffff;
+  --panel2: #f1f2f6;
+  --glass: rgba(255, 255, 255, 0.72);
+  --text: #1f2329;
+  --dim: #8a909c;
+  --border: #e5e7ee;
+  --accent: #6366f1;
+  --accent-2: #a855f7;
+  --accent-3: #ec4899;
+  --accent-soft: rgba(99, 102, 241, 0.09);
+  --shadow: 0 10px 32px rgba(31, 35, 41, 0.1);
+  --grad: linear-gradient(120deg, #6366f1, #a855f7 55%, #ec4899);
+}
+
+[data-theme='dark'] {
+  --bg: #0d0f14;
+  --panel: #171a22;
+  --panel2: #1f2330;
+  --glass: rgba(23, 26, 34, 0.72);
+  --text: #e8eaf0;
+  --dim: #7d8494;
+  --border: #262b38;
+  --accent: #818cf8;
+  --accent-2: #c084fc;
+  --accent-3: #f472b6;
+  --accent-soft: rgba(129, 140, 248, 0.13);
+  --shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+  --grad: linear-gradient(120deg, #818cf8, #c084fc 55%, #f472b6);
+}
+
+[data-theme='sepia'] {
+  --bg: #f1ead9;
+  --panel: #faf6ea;
+  --panel2: #eae1cb;
+  --glass: rgba(250, 246, 234, 0.78);
+  --text: #43382a;
+  --dim: #98896e;
+  --border: #ddd2b8;
+  --accent: #b06a30;
+  --accent-2: #d08a4a;
+  --accent-3: #c2593f;
+  --accent-soft: rgba(176, 106, 48, 0.11);
+  --shadow: 0 10px 32px rgba(90, 70, 40, 0.12);
+  --grad: linear-gradient(120deg, #b06a30, #d08a4a 55%, #c2593f);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    'Microsoft YaHei',
+    sans-serif;
+}
+
+/* 主题切换全局平滑过渡（仅颜色类属性，不影响位移动效） */
+@media (prefers-reduced-motion: no-preference) {
+  body,
+  header,
+  aside,
+  main,
+  footer,
+  section,
+  button,
+  input,
+  textarea {
+    transition:
+      background-color 0.35s ease,
+      border-color 0.35s ease,
+      color 0.35s ease;
+  }
+}
+
+::selection {
+  background: var(--accent-soft);
+}
+
+/* ---------- 氛围背景（柔和光斑） ---------- */
+.bg-ambient {
+  background:
+    radial-gradient(1000px 520px at 12% -10%, var(--accent-soft), transparent 60%),
+    radial-gradient(900px 460px at 95% 110%, var(--accent-soft), transparent 60%);
+}
+
+/* 极光光斑（书架页装饰） */
+.aurora {
+  position: absolute;
+  border-radius: 9999px;
+  filter: blur(80px);
+  opacity: 0.45;
+  pointer-events: none;
+  animation: drift 16s ease-in-out infinite;
+}
+
+/* ---------- 入场动效 ---------- */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes slide-right {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-rise {
+  animation: rise 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-fade {
+  animation: fade-in 0.45s ease both;
+}
+.animate-scale {
+  animation: scale-in 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-slide-right {
+  animation: slide-right 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* ---------- 常驻装饰动效 ---------- */
+@keyframes drift {
+  0%,
+  100% {
+    transform: translate(0, 0) scale(1);
+  }
+  33% {
+    transform: translate(36px, -24px) scale(1.08);
+  }
+  66% {
+    transform: translate(-28px, 18px) scale(0.94);
+  }
+}
+@keyframes gradient-x {
+  to {
+    background-position: 200% center;
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% center;
+  }
+}
+@keyframes spin-slow {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes pulse-soft {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+@keyframes caret-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+@keyframes bob {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+/* 渐变流光文字（品牌标题） */
+.text-gradient {
+  background: var(--grad);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: gradient-x 7s linear infinite;
+}
+
+/* 微光扫过文字（占位徽章） */
+.shimmer {
+  background: linear-gradient(90deg, var(--dim) 25%, var(--text) 50%, var(--dim) 75%);
+  background-size: 200% auto;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.6s linear infinite;
+}
+
+/* ---------- 主按钮：渐变 + 流光扫过 ---------- */
+.btn-grad {
+  position: relative;
+  overflow: hidden;
+  background-image: var(--grad);
+  background-size: 180% auto;
+  transition:
+    background-position 0.45s ease,
+    box-shadow 0.3s ease,
+    transform 0.15s ease;
+}
+.btn-grad:hover:not(:disabled) {
+  background-position: right center;
+  box-shadow: 0 6px 22px rgba(139, 92, 246, 0.4);
+  transform: translateY(-1px);
+}
+.btn-grad:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+.btn-grad::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -80%;
+  width: 50%;
+  height: 100%;
+  background: linear-gradient(105deg, transparent, rgba(255, 255, 255, 0.4), transparent);
+  transform: skewX(-20deg);
+  transition: left 0.55s ease;
+}
+.btn-grad:hover:not(:disabled)::after {
+  left: 130%;
+}
+
+/* ---------- 书籍卡片：浮起 + 渐变描边 ---------- */
+.book-card {
+  position: relative;
+  transition:
+    transform 0.28s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.28s ease,
+    background-color 0.35s ease;
+}
+.book-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: var(--grad);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+  pointer-events: none;
+}
+.book-card:hover::before {
+  opacity: 1;
+}
+.book-card:hover {
+  transform: translateY(-3px);
+  box-shadow: var(--shadow);
+}
+
+/* 玻璃拟态面板 */
+.glass {
+  background: var(--glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* ---------- 编辑器 ---------- */
+.editor-area {
+  font-family: 'Noto Serif SC', 'Source Han Serif SC', 'Songti SC', SimSun, serif;
+  line-height: 1.9;
+  letter-spacing: 0.02em;
+  font-size: 17px;
+  resize: none;
+  caret-color: var(--accent);
+}
+.editor-area:focus {
+  outline: none;
+}
+
+/* 章节标题下划线：聚焦时渐变线从左往右生长 */
+.title-line {
+  height: 2px;
+  border-radius: 2px;
+  background: var(--grad);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.45s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.title-group:focus-within .title-line {
+  transform: scaleX(1);
+}
+
+/* 保存状态呼吸点 */
+.save-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: var(--accent);
+  animation: pulse-soft 1.8s ease-in-out infinite;
+}
+
+/* ---------- AI 面板：轨道环 + 悬浮 ---------- */
+.orbit {
+  position: absolute;
+  inset: -8px;
+  border-radius: 9999px;
+  border: 1.5px dashed var(--accent);
+  opacity: 0.45;
+  animation: spin-slow 14s linear infinite;
+}
+.float-soft {
+  animation: bob 3.5s ease-in-out infinite;
+}
+
+/* ---------- 侧栏章节项 ---------- */
+.nav-item {
+  transition:
+    background-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.nav-item:hover {
+  transform: translateX(3px);
+}
+
+/* 激活项左侧指示条（弹性生长） */
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+.active-bar {
+  position: absolute;
+  left: 0;
+  top: 18%;
+  bottom: 18%;
+  width: 3px;
+  border-radius: 9999px;
+  background: var(--grad);
+  transform-origin: center;
+  animation: bar-grow 0.3s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* ---------- 滚动条 ---------- */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 4px;
+  transition: background 0.2s;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--dim);
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

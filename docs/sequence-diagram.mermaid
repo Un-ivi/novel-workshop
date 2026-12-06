@@ -1,0 +1,39 @@
+sequenceDiagram
+    FE->>Rust: invoke('export_archive', {bookId, targetPath})
+    Rust->>Rust: WRITE_LOCK 收集文件清单 → ArchiveManifest
+    loop 逐文件 deflate 打包
+        Rust-->>FE: emit archive://progress {phase:'pack', current, total}
+    end
+    Rust-->>FE: emit archive://done
+
+    FE->>Rust: invoke('archive_check', {path})
+    Rust-->>FE: {bookName, formatVersion, compatible}
+    FE->>FE: 重名书 → 用户选 覆盖/另存/取消
+    FE->>Rust: invoke('import_archive', {path, mode, newBookName?})
+    Rust->>Rust: 解包 data/tmp-import-<ts>/
+    Rust->>Rust: manifest 对账补缺 → story.json parse 校验
+    alt mode=overwrite
+        Rust->>Rust: copy 旧书目录 → versions/pre-import-<ts>/ 快照
+    end
+    Rust->>Rust: rename 原子替换（失败回滚+快照还原）
+    Rust-->>FE: emit archive://done / archive://error
+
+sequenceDiagram
+    FE->>Rust: invoke('world_mount', {bookId, worldId})
+    Rust->>Rust: story.sharedRefs += WorldRef{syncedAt:now} → save_story
+    Note over FE,Rust: 日常写作：每次流水线/prompt 组装时
+    Rust->>Rust: 读 story.sharedRefs → 逐库读 entries（排除 excluded）
+    Rust->>Rust: 与本书设定同名去重（本书优先）
+    Rust->>Rust: world_inject_block 拼在本书设定块之后，标注 [共享·库名]
+    Note over FE,Rust: 共享库条目 updatedAt > 书侧 syncedAt → 前端徽标计数，用户点同步 → world_sync 刷新 syncedAt
+
+sequenceDiagram
+    FE->>Rust: invoke('cover_generate', {bookId, prompt})
+    Rust->>ImageAPI: POST {baseUrl}/images/generations {model, prompt, size, b64_json}
+    ImageAPI-->>Rust: b64 PNG
+    Rust->>Rust: 解码 → 超过 2048px 缩放 → 原子写 novels/<书>/cover.png
+    Rust->>Rust: story.cover = "cover.png" → save_story
+    Rust-->>FE: 返回 ok（失败报错 → FE 引导 cover_import）
+    FE->>Rust: invoke('cover_import', {bookId, srcPath})  # 保底
+    Rust->>Rust: 解码/缩放 → 同路径落盘
+    Note over FE,Rust: 导出 EPUB 时若 cover 可读 → images/cover.png + OPF cover-image；无封面静默跳过

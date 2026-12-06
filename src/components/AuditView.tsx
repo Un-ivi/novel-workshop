@@ -1,0 +1,430 @@
+import { useMemo, useState } from 'react'
+import { useStore, lintKey } from '../store'
+import { ViewHeader, Icon } from './Common'
+import type { AuditIssue, LintFinding } from '../shared/types'
+
+/** v2.5 本地筛查规则 id → 中文名与着色 */
+const LINT_RULES: Record<string, { label: string; cls: string; dot: string }> = {
+  body_state: { label: '身体状态矛盾', cls: 'bg-rose-400/10 text-rose-500', dot: 'bg-rose-400' },
+  location_jump: { label: '位置瞬移', cls: 'bg-amber-400/10 text-amber-500', dot: 'bg-amber-400' },
+  dead_reappear: { label: '死亡后复现', cls: 'bg-red-400/10 text-red-500', dot: 'bg-red-400' },
+  possession_shift: { label: '持有物突变', cls: 'bg-sky-400/10 text-sky-500', dot: 'bg-sky-400' },
+  identity_drift: { label: '身份漂移', cls: 'bg-violet-400/10 text-violet-500', dot: 'bg-violet-400' },
+  foreshadow_timeline: { label: '伏笔时间线冲突', cls: 'bg-emerald-400/10 text-emerald-500', dot: 'bg-emerald-400' }
+}
+
+const lintRuleOf = (rule: string) => LINT_RULES[rule] ?? { label: rule, cls: FALLBACK_COLOR.chip, dot: FALLBACK_COLOR.dot }
+
+/** 问题类型分组着色（chip / 端点圆点） */
+const TYPE_COLORS: Record<string, { chip: string; dot: string }> = {
+  人设: { chip: 'bg-rose-400/10 text-rose-500', dot: 'bg-rose-400' },
+  时间线: { chip: 'bg-amber-400/10 text-amber-500', dot: 'bg-amber-400' },
+  伏笔: { chip: 'bg-violet-400/10 text-violet-500', dot: 'bg-violet-400' },
+  设定矛盾: { chip: 'bg-sky-400/10 text-sky-500', dot: 'bg-sky-400' },
+  文风: { chip: 'bg-emerald-400/10 text-emerald-500', dot: 'bg-emerald-400' }
+}
+const FALLBACK_COLOR = { chip: 'bg-[var(--panel2)] text-[var(--dim)]', dot: 'bg-[var(--dim)]' }
+
+const colorOf = (type: string) => TYPE_COLORS[type] ?? FALLBACK_COLOR
+
+const fmtTime = (iso: string): string => {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return iso
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
+/** 按问题类型分组（保持出现顺序） */
+function groupByType(issues: AuditIssue[]): [string, AuditIssue[]][] {
+  const map = new Map<string, AuditIssue[]>()
+  for (const issue of issues) {
+    const list = map.get(issue.type) ?? []
+    list.push(issue)
+    map.set(issue.type, list)
+  }
+  return [...map.entries()]
+}
+
+/** 全书一致性审计（v2.2）+ 本地筛查（v2.5）双页签 */
+export default function AuditView() {
+  const story = useStore((s) => s.story)
+  const [tab, setTab] = useState<'ai' | 'local'>('local')
+
+  if (!story) {
+    return (
+      <div className="mx-auto max-w-5xl px-8 py-10">
+        <ViewHeader title="一致性审计" desc="本地规则秒级筛查 + AI 分批深审，找出全书跨章矛盾" />
+        <div className="rounded-2xl border border-dashed border-[var(--border)] p-12 text-center text-sm text-[var(--dim)]">
+          还没有打开的作品，先去书架挑一本吧
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mx-auto max-w-5xl px-10 py-8">
+      <ViewHeader title="一致性审计" desc="本地规则秒级筛查（不耗额度）→ 逐项 AI 复核；或直接分批深审全书">
+        <div className="flex gap-2">
+          <button
+            onClick={() => setTab('local')}
+            className={`rounded-xl px-3.5 py-2 text-xs transition-all duration-300 ${
+              tab === 'local'
+                ? 'btn-grad font-semibold text-white'
+                : 'border border-[var(--border)] bg-[var(--panel)] text-[var(--dim)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+            }`}
+          >
+            ⚡ 本地筛查
+          </button>
+          <button
+            onClick={() => setTab('ai')}
+            className={`rounded-xl px-3.5 py-2 text-xs transition-all duration-300 ${
+              tab === 'ai'
+                ? 'btn-grad font-semibold text-white'
+                : 'border border-[var(--border)] bg-[var(--panel)] text-[var(--dim)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+            }`}
+          >
+            🛡️ AI 深审
+          </button>
+        </div>
+      </ViewHeader>
+
+      {tab === 'ai' ? <AiAuditPanel /> : <LintPanel />}
+    </div>
+  )
+}
+
+/** v2.5 本地规则筛查：6 条规则零 LLM 扫描 → 可疑项 + 证据 + 按项 AI 复核 */
+function LintPanel() {
+  const story = useStore((s) => s.story)
+  const config = useStore((s) => s.config)
+  const lintFindings = useStore((s) => s.lintFindings)
+  const lintRunning = useStore((s) => s.lintRunning)
+  const lintError = useStore((s) => s.lintError)
+  const lintReviewing = useStore((s) => s.lintReviewing)
+  const lintReviews = useStore((s) => s.lintReviews)
+  const lintBook = useStore((s) => s.lintBook)
+  const lintAiReview = useStore((s) => s.lintAiReview)
+
+  const chapterCount = story?.volumes.flatMap((v) => v.chapters).length ?? 0
+  const hasKey = !!config?.apiKey
+
+  // 按规则分组（保持出现顺序）
+  const groups = useMemo(() => {
+    const map = new Map<string, LintFinding[]>()
+    for (const f of lintFindings) {
+      const list = map.get(f.rule) ?? []
+      list.push(f)
+      map.set(f.rule, list)
+    }
+    return [...map.entries()]
+  }, [lintFindings])
+
+  return (
+    <>
+      <div className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold">6 条本地规则 · 关键词匹配 · 零模型调用</p>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+              身体状态矛盾 / 位置瞬移 / 死亡后复现 / 持有物突变 / 身份漂移 / 伏笔时间线冲突。
+              扫描不花钱、秒级出结果，只是「可疑清单」——用 AI 复核确认后再动手。
+            </p>
+          </div>
+          <button
+            onClick={() => void lintBook()}
+            disabled={lintRunning || chapterCount === 0}
+            className="btn-grad flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          >
+            {lintRunning ? (
+              <>
+                <span className="save-dot" /> 扫描中…
+              </>
+            ) : (
+              <>
+                <Icon name="shield" size={14} /> {lintFindings.length ? '重新扫描' : '开始扫描'}
+              </>
+            )}
+          </button>
+        </div>
+        {lintError && (
+          <p className="mt-3 rounded-lg bg-red-400/10 px-3 py-2 text-xs text-red-500">{lintError}</p>
+        )}
+      </div>
+
+      {lintFindings.length > 0 ? (
+        <div className="animate-rise space-y-5" style={{ animationDelay: '0.08s' }}>
+          <p className="text-xs text-[var(--dim)]">
+            共 {lintFindings.length} 个可疑项，按规则分组（置信度从高到低）。点「AI 复核」由模型结合上下文判断真伪。
+          </p>
+          {groups.map(([rule, findings]) => {
+            const meta = lintRuleOf(rule)
+            return (
+              <section key={rule} className="rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5">
+                <h3 className="mb-3 flex items-center gap-2 text-sm font-bold">
+                  <span className={`h-2 w-2 rounded-full ${meta.dot}`} />
+                  {meta.label}
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${meta.cls}`}>
+                    {findings.length}
+                  </span>
+                </h3>
+                <div className="space-y-3">
+                  {findings.map((f) => {
+                    const key = lintKey(f)
+                    const review = lintReviews[key]
+                    const reviewing = lintReviewing === key
+                    return (
+                      <div key={key} className="rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-4">
+                        <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--accent)]">
+                            第{f.chapterIdx}章
+                          </span>
+                          {f.character && (
+                            <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] text-[var(--text)]">
+                              {f.character}
+                            </span>
+                          )}
+                          <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--dim)]">
+                            置信度 {f.confidence}
+                          </span>
+                          <span className="flex-1" />
+                          <button
+                            onClick={() => void lintAiReview(f)}
+                            disabled={reviewing || !hasKey}
+                            title={!hasKey ? '需要先配置 API Key' : '让 AI 结合上下文判断这条是否真问题'}
+                            className="rounded-md border border-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
+                          >
+                            {reviewing ? '复核中…' : review ? '↻ 重新复核' : '✨ AI 复核'}
+                          </button>
+                        </div>
+                        <ul className="space-y-1">
+                          {f.evidence.map((ev, i) => (
+                            <li key={i} className="rounded-md bg-[var(--panel)] px-2.5 py-1.5 text-xs leading-relaxed text-[var(--dim)]">
+                              「{ev}」
+                            </li>
+                          ))}
+                        </ul>
+                        {review && (
+                          <div className="mt-2 rounded-lg border border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-2">
+                            <p className="text-xs font-semibold">
+                              AI 判定：
+                              {review.verdict === 'confirmed'
+                                ? '✅ 确认是问题'
+                                : review.verdict === 'false_positive'
+                                  ? '☑️ 误报'
+                                  : '❓ 待定'}
+                            </p>
+                            {review.reason && <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">{review.reason}</p>}
+                            {review.suggestion && (
+                              <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+                                <span className="font-semibold text-[var(--accent)]">建议：</span>
+                                {review.suggestion}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+      ) : (
+        !lintRunning && (
+          <div className="animate-rise rounded-2xl border border-dashed border-[var(--border)] p-12 text-center">
+            <div className="float-soft text-5xl">⚡</div>
+            <p className="mt-5 text-sm text-[var(--dim)]">
+              {lintFindings.length === 0 && lintError ? '扫描出错，请重试' : '还没扫描过。'}
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--dim)] opacity-80">
+              本地筛查按 6 条规则（身体状态 / 位置 / 死亡 / 持有物 / 身份 / 伏笔时间线）做关键词匹配，
+              生成「可疑项 + 原文证据」清单。零模型调用、秒级出结果，再由你逐项决定是否 AI 复核。
+            </p>
+          </div>
+        )
+      )}
+    </>
+  )
+}
+
+/** v2.2 AI 分批深审 */
+function AiAuditPanel() {
+  const story = useStore((s) => s.story)
+  const auditRunning = useStore((s) => s.auditRunning)
+  const auditProgress = useStore((s) => s.auditProgress)
+  const auditError = useStore((s) => s.auditError)
+  const runAudit = useStore((s) => s.runAudit)
+  const abortAudit = useStore((s) => s.abortAudit)
+  const [scope, setScope] = useState<'whole' | 'volume'>('whole')
+  const [volumeIdx, setVolumeIdx] = useState(0)
+
+  const report = story?.audit ?? null
+  const groups = useMemo(() => groupByType(report?.issues ?? []), [report])
+
+  if (!story) return null
+
+  const chapterCount = story.volumes.flatMap((v) => v.chapters).length
+  const totalIssues = report?.issues.length ?? 0
+
+  const start = () => {
+    if (auditRunning || chapterCount === 0) return
+    void runAudit(scope, scope === 'volume' ? volumeIdx : undefined)
+  }
+
+  return (
+    <>
+      {/* 控制条 */}
+      <div className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <select
+              value={scope}
+              onChange={(e) => setScope(e.target.value as 'whole' | 'volume')}
+              disabled={auditRunning}
+              className="rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-2.5 py-1.5 text-sm outline-none disabled:opacity-50"
+            >
+              <option value="whole">全书（{chapterCount} 章）</option>
+              <option value="volume" disabled={story.volumes.length === 0}>
+                当前卷
+              </option>
+            </select>
+            {scope === 'volume' && (
+              <select
+                value={volumeIdx}
+                onChange={(e) => setVolumeIdx(Number(e.target.value))}
+                disabled={auditRunning}
+                className="rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-2.5 py-1.5 text-sm outline-none disabled:opacity-50"
+              >
+                {story.volumes.map((v, i) => (
+                  <option key={v.id} value={i}>
+                    {v.title || `第${i + 1}卷`}（{v.chapters.length} 章）
+                  </option>
+                ))}
+              </select>
+            )}
+            {report && (
+              <span className="text-xs text-[var(--dim)]">
+                上次审计：{fmtTime(report.runAt)}（{report.scope === 'volume' ? '单卷' : '全书'}，{totalIssues} 个问题）
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            {auditRunning ? (
+              <>
+                <span className="flex items-center gap-1.5 text-xs text-[var(--accent)]">
+                  <span className="save-dot" />
+                  审计中…
+                </span>
+                <button
+                  onClick={abortAudit}
+                  className="rounded-lg border border-[var(--border)] px-4 py-2 text-sm text-[var(--dim)] transition-colors hover:border-red-400 hover:text-red-400"
+                >
+                  停止
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={start}
+                disabled={chapterCount === 0}
+                className="btn-grad flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+              >
+                <Icon name="shield" size={14} /> 开始审计
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* 进度条 */}
+        {auditRunning && (
+          <div className="mt-4">
+            <div className="h-2.5 overflow-hidden rounded-full bg-[var(--panel2)]">
+              <div
+                className="btn-grad h-full transition-all duration-500"
+                style={{
+                  width: `${Math.max(2, Math.round(((auditProgress?.batch ?? 0) / Math.max(1, auditProgress?.totalBatches ?? 1)) * 100))}%`
+                }}
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] text-[var(--dim)]">
+              批次 {auditProgress?.batch ?? 0} / {auditProgress?.totalBatches ?? 0}——每批 8 章正文 + 宪法 + 设定 + 人物状态 + 伏笔登记表
+            </p>
+          </div>
+        )}
+
+        {auditError && (
+          <p className="mt-3 rounded-lg bg-red-400/10 px-3 py-2 text-xs text-red-500">审计失败：{auditError}</p>
+        )}
+      </div>
+
+      {/* 问题清单 */}
+      {report && totalIssues > 0 && (
+        <div className="animate-rise space-y-6" style={{ animationDelay: '0.1s' }}>
+          {groups.map(([type, issues]) => {
+            const color = colorOf(type)
+            return (
+              <section key={type} className="rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5">
+                <h3 className="mb-3 flex items-center gap-2 text-sm font-bold">
+                  <span className={`h-2 w-2 rounded-full ${color.dot}`} />
+                  {type}
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${color.chip}`}>
+                    {issues.length}
+                  </span>
+                </h3>
+                <div className="space-y-3">
+                  {issues.map((issue, i) => (
+                    <div key={i} className="rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-4">
+                      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                        {issue.chapterRefs.length > 0 ? (
+                          issue.chapterRefs.map((r) => (
+                            <span
+                              key={r}
+                              className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--accent)]"
+                            >
+                              第{r}章
+                            </span>
+                          ))
+                        ) : (
+                          <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] text-[var(--dim)]">
+                            全局
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm leading-relaxed">{issue.description}</p>
+                      {issue.suggestion && (
+                        <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
+                          <span className="font-semibold text-[var(--accent)]">建议：</span>
+                          {issue.suggestion}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )
+          })}
+        </div>
+      )}
+
+      {/* 空态 */}
+      {(!report || totalIssues === 0) && !auditRunning && (
+        <div className="animate-rise rounded-2xl border border-dashed border-[var(--border)] p-12 text-center">
+          <div className="float-soft text-5xl">🛡️</div>
+          {report ? (
+            <p className="mt-5 text-sm text-[var(--dim)]">
+              上次审计（{fmtTime(report.runAt)}）没有发现跨章问题——继续保持！
+            </p>
+          ) : (
+            <>
+              <p className="mt-5 text-sm text-[var(--dim)]">还没有审计报告。</p>
+              <p className="mt-2 text-xs leading-relaxed text-[var(--dim)] opacity-80">
+                审计会把全书正文按 8 章一批连同故事宪法、设定卡摘要、人物状态表、伏笔登记表交给模型对照，
+                输出人设 / 时间线 / 伏笔 / 设定矛盾 / 文风五类问题清单，供修订与伏笔回收参考。
+              </p>
+            </>
+          )}
+        </div>
+      )}
+    </>
+  )
+}
