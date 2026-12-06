@@ -75,7 +75,7 @@ function ItemRow({
     <div className="rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-3.5">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--accent)]">
-          第{item.chapterIdx}章
+          {item.chapterIdx > 0 ? `第${item.chapterIdx}章` : '章节已删除'}
         </span>
         <span className="min-w-0 flex-1 truncate text-sm font-semibold">{item.title || '未命名章节'}</span>
         <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${impactCls(item.impact)}`}>

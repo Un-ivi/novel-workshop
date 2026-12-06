@@ -120,6 +120,9 @@ macro_rules! app_handlers {
             storage::create_chapter,
             storage::create_volume,
             storage::delete_chapter,
+            storage::list_trash_chapters,
+            storage::restore_trash_chapter,
+            storage::empty_trash,
             storage::read_chapter,
             storage::save_chapter,
             storage::set_chapter_hook,
@@ -154,6 +157,7 @@ macro_rules! app_handlers {
             // 全书一致性审计
             audit::run_book_audit,
             audit::audit_abort,
+            audit::set_audit_issue_status,
             // 伏笔
             foreshadow::ai_recognize_foreshadows,
             foreshadow::foreshadow_crud,

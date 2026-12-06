@@ -92,12 +92,13 @@ pub fn parse_analyze_items(raw: &serde_json::Value, story: &Story) -> Vec<Revisi
     out
 }
 
-/// 可执行条目：state == approved（用户显式批准闸门），按 chapterIdx 升序
+/// 可执行条目：state == approved（用户显式批准闸门），按 chapterIdx 升序；
+/// v4.2：chapter_idx = 0 表示对应章节已删除，跳过而不是改错章
 pub fn runnable_items(plan: &RevisionPlan) -> Vec<RevisionItem> {
     let mut items: Vec<RevisionItem> = plan
         .items
         .iter()
-        .filter(|i| i.state == RI_APPROVED)
+        .filter(|i| i.state == RI_APPROVED && i.chapter_idx > 0)
         .cloned()
         .collect();
     items.sort_by_key(|i| i.chapter_idx);
@@ -378,6 +379,8 @@ pub async fn run_inner(
                     // save_chapter_core：备份旧稿 → 原子写 → 刷新字数 → 记写作增量（自带锁）
                     storage::save_chapter_core(&dir, book_id, &item.chapter_id, &new_text)?;
                     set_item_state(&mut plan, &item.chapter_id, RI_EXECUTED);
+                    // v4.2：该章改稿成功 → 自动关闭关联的待处理审计问题
+                    let _ = storage::resolve_audit_issues_for_chapter(&dir, book_id, &item.chapter_id);
                     executed += 1;
                     // QA P3-3：每章成功即落盘该条目状态为 executed——中途失败/崩溃后
                     // 续跑不会把已改章节再改一遍（批末统一落盘保留为兜底）

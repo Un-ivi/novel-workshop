@@ -98,6 +98,7 @@ pub fn build_perf_story() -> Story {
             due_chapter: Some((i * 5 + 10) as u32),
             resolved_chapter: None,
             auto: true,
+            ..Default::default()
         })
         .collect();
     story

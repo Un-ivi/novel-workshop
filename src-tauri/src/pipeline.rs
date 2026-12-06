@@ -622,6 +622,7 @@ fn build_foreshadow_items(raw: &serde_json::Value, plant_chapter: u32) -> Vec<cr
                 due_chapter: Some(plant_chapter.saturating_add(due_after)),
                 resolved_chapter: None,
                 auto: false,
+                ..Default::default()
             }
         })
         .collect()

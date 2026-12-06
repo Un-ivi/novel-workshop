@@ -67,6 +67,26 @@ pub fn chapter_file(data_dir: &Path, book_id: &str, chapter_id: &str) -> PathBuf
     books_dir(data_dir).join(book_id).join("chapters").join(format!("{chapter_id}.md"))
 }
 
+/* ---------- v4.2：章节回收站路径 ---------- */
+
+fn trash_dir(data_dir: &Path, book_id: &str) -> PathBuf {
+    books_dir(data_dir).join(book_id).join("trash")
+}
+
+fn trash_meta_path(data_dir: &Path, book_id: &str, trash_id: &str) -> PathBuf {
+    trash_dir(data_dir, book_id).join(format!("{trash_id}.json"))
+}
+
+fn trash_content_path(data_dir: &Path, book_id: &str, trash_id: &str) -> PathBuf {
+    trash_dir(data_dir, book_id).join(format!("{trash_id}.md"))
+}
+
+fn valid_trash_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 80
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /* ---------- v2.6：共享世界观 / 快照 / 封面 路径工具 ---------- */
 
 /// 共享世界观库根目录：顶层 data/shared-worlds/<worldId>/（独立于 books_dir，多书共享）
@@ -478,12 +498,124 @@ pub fn load_story_from(data_dir: &Path, book_id: &str) -> Result<Story, String> 
     let story: Story = serde_json::from_str(&raw)
         .map_err(|e| format!("story.json 解析失败（已尝试向前兼容迁移）：{e}"))?;
     let mut story = migrate_v1_to_v2(story);
+    // v4.2：章节引用以 id 为权威；旧稿首次读取时按序号回填 id
+    sync_chapter_refs(&mut story);
     // v2.9.7：id 缺失/不一致时以目录名为准——此前补成 "unknown" 会让书架出现打不开的幽灵书，
     // 且后续保存会分裂出 novels/unknown/ 目录
     if story.id != book_id {
         story.id = book_id.to_string();
     }
     Ok(story)
+}
+
+/// v4.2：章节引用同步（纯函数）。
+/// 伏笔与审计的 `*_id` 是权威值，章节序号只是派生缓存：
+/// 旧稿首次读取时按序号回填 id；之后插章、挪章、删章都以 id 为准重算序号。
+pub fn sync_chapter_refs(story: &mut Story) {
+    let ordered: Vec<String> = story
+        .volumes
+        .iter()
+        .flat_map(|v| v.chapters.iter().map(|c| c.id.clone()))
+        .collect();
+    let order_of = |id: &str| ordered.iter().position(|c| c == id).map(|p| p as u32 + 1);
+
+    for f in story.foreshadows.iter_mut() {
+        let plant_id = f.plant_chapter_id.trim().to_string();
+        if plant_id.is_empty() {
+            if f.plant_chapter > 0 {
+                match ordered.get(f.plant_chapter as usize - 1) {
+                    Some(id) => f.plant_chapter_id = id.clone(),
+                    None => f.plant_chapter = 0,
+                }
+            }
+        } else {
+            match order_of(&plant_id) {
+                Some(order) => {
+                    f.plant_chapter_id = plant_id;
+                    f.plant_chapter = order;
+                }
+                None => {
+                    // 埋设章已删除：清空失效引用，序号归零由 UI 提示“待重新确认”
+                    f.plant_chapter_id.clear();
+                    f.plant_chapter = 0;
+                }
+            }
+        }
+        sync_optional_ref(&mut f.due_chapter_id, &mut f.due_chapter, &ordered, &order_of, true);
+        sync_optional_ref(&mut f.resolved_chapter_id, &mut f.resolved_chapter, &ordered, &order_of, false);
+    }
+
+    if let Some(audit) = story.audit.as_mut() {
+        for issue in audit.issues.iter_mut() {
+            // v4.2：旧报告补稳定 id（按类型+描述哈希，重复读取保持一致）与默认状态
+            if issue.id.is_empty() {
+                use std::collections::hash_map::DefaultHasher;
+                use std::hash::{Hash, Hasher};
+                let mut h = DefaultHasher::new();
+                issue.kind.hash(&mut h);
+                issue.description.hash(&mut h);
+                issue.id = format!("legacy-{:016x}", h.finish());
+            }
+            if issue.status.is_empty() {
+                issue.status = "pending".into();
+            }
+            let mut ids: Vec<String> = Vec::new();
+            if issue.chapter_ids.is_empty() {
+                for &order in &issue.chapter_refs {
+                    if order > 0 {
+                        if let Some(id) = ordered.get(order as usize - 1) {
+                            if !ids.contains(id) {
+                                ids.push(id.clone());
+                            }
+                        }
+                    }
+                }
+            } else {
+                for id in &issue.chapter_ids {
+                    if order_of(id.as_str()).is_some() && !ids.contains(id) {
+                        ids.push(id.clone());
+                    }
+                }
+            }
+            issue.chapter_refs = ids.iter().filter_map(|id| order_of(id.as_str())).collect();
+            issue.chapter_ids = ids;
+        }
+    }
+}
+
+/// 可选章节引用（期望回收章 / 回收章）的 id↔序号同步
+fn sync_optional_ref(
+    id: &mut Option<String>,
+    index: &mut Option<u32>,
+    ordered: &[String],
+    order_of: &impl Fn(&str) -> Option<u32>,
+    allow_future: bool,
+) {
+    match id.as_deref().map(str::trim) {
+        Some(raw) if !raw.is_empty() => match order_of(raw) {
+            Some(order) => {
+                *id = Some(raw.to_string());
+                *index = Some(order);
+            }
+            None => {
+                *id = None;
+                *index = None;
+            }
+        },
+        _ => match *index {
+            Some(order) if order > 0 => match ordered.get(order as usize - 1) {
+                // 该章已存在 → 绑定 id，后续插入/挪章不会漂移
+                Some(id_at_order) => *id = Some(id_at_order.clone()),
+                // 期望回收章允许指向尚未写到的未来章，保留序号计划
+                None if allow_future => {}
+                None => *index = None,
+            },
+            _ => {
+                *id = None;
+                *index = None;
+            }
+        },
+    }
 }
 
 /// v1→v2 迁移：补齐默认开关、旧稿 id 兜底
@@ -497,6 +629,8 @@ pub fn migrate_v1_to_v2(mut story: Story) -> Story {
 }
 
 pub fn save_story_to(data_dir: &Path, story: &mut Story) -> Result<(), String> {
+    // v4.2：落盘前按 id 重算章节序号，插入/挪章/删章后缓存永不漂移
+    sync_chapter_refs(story);
     story.updated_at = now_iso();
     let json = serde_json::to_string_pretty(story).map_err(|e| format!("序列化失败：{e}"))?;
     atomic_write(&story_path(data_dir, &story.id), &json)
@@ -720,8 +854,10 @@ pub fn delete_chapter(state: State<'_, AppState>, book_id: String, chapter_id: S
     let dir = state.data_dir();
     let _g = write_lock(); // R3
     let mut story = load_story_from(&dir, &book_id)?;
-    // v2.9.7：删章前记下全书序号，删后把伏笔/改稿的序号重排——
-    // 此前不重排，mark_overdue 与 lint 规则 6 会按错位的序号判定（假告警、债务指错章）
+    // v4.2：删除前先写回收站（正文 + 元数据），误删可从目录栏恢复
+    snapshot_chapter_to_trash(&dir, &book_id, &story, &chapter_id)?;
+    // v4.2：删章不再重排伏笔序号——引用按 chapter_id 定位，
+    // 这里只清理指向被删章的引用；人物状态仍按序号存储，继续平移。
     let removed_order = story
         .volumes
         .iter()
@@ -732,7 +868,8 @@ pub fn delete_chapter(state: State<'_, AppState>, book_id: String, chapter_id: S
         volume.chapters.retain(|c| c.id != chapter_id);
     }
     if let Some(removed) = removed_order {
-        shift_chapter_indices(&mut story, removed);
+        detach_chapter_refs(&mut story, &chapter_id);
+        shift_character_updates(&mut story, removed);
     }
     save_story_to(&dir, &mut story)?;
     let file = chapter_file(&dir, &book_id, &chapter_id);
@@ -742,20 +879,181 @@ pub fn delete_chapter(state: State<'_, AppState>, book_id: String, chapter_id: S
     Ok(story)
 }
 
-/// v2.9.7：删章后的全书序号重排（纯函数）。
-/// 规则：> removed 的序号一律 −1；恰好等于 removed 的伏笔保留原编号并标记待确认
-///（埋设章已被删，回收期由用户决定）。改稿计划是独立文件，执行时按 chapter_idx 校验存在性，此处不动。
-pub fn shift_chapter_indices(story: &mut Story, removed: u32) {
-    let shift = |n: u32| if n > removed { n - 1 } else { n };
-    for f in story.foreshadows.iter_mut() {
-        if f.plant_chapter == removed {
-            f.status = crate::types::FS_PENDING.to_string();
-        } else {
-            f.plant_chapter = shift(f.plant_chapter);
+/// v4.2：把待删章节写入回收站（正文与元数据分开存，列表不回传大段正文）
+fn snapshot_chapter_to_trash(
+    data_dir: &Path,
+    book_id: &str,
+    story: &Story,
+    chapter_id: &str,
+) -> Result<(), String> {
+    let Some((vi, ci)) = story
+        .volumes
+        .iter()
+        .enumerate()
+        .find_map(|(vi, v)| v.chapters.iter().position(|c| c.id == chapter_id).map(|ci| (vi, ci)))
+    else {
+        return Ok(());
+    };
+    let volume = &story.volumes[vi];
+    let chapter = &volume.chapters[ci];
+    let order = story.volumes[..vi]
+        .iter()
+        .map(|v| v.chapters.len())
+        .sum::<usize>() as u32
+        + ci as u32
+        + 1;
+    let trash_id = Uuid::new_v4().to_string();
+    let record = crate::types::TrashChapter {
+        trash_id: trash_id.clone(),
+        chapter: chapter.clone(),
+        volume_id: volume.id.clone(),
+        volume_title: volume.title.clone(),
+        order,
+        index: ci,
+        deleted_at: now_iso(),
+    };
+    let content = fs::read_to_string(chapter_file(data_dir, book_id, chapter_id)).unwrap_or_default();
+    fs::create_dir_all(trash_dir(data_dir, book_id)).map_err(|e| format!("创建回收站目录失败：{e}"))?;
+    atomic_write(
+        &trash_meta_path(data_dir, book_id, &trash_id),
+        &serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?,
+    )?;
+    atomic_write(&trash_content_path(data_dir, book_id, &trash_id), &content)?;
+    Ok(())
+}
+
+/// v4.2：改稿成功后，把该章相关的待处理审计问题标记为已解决（忽略项不覆盖）
+pub fn resolve_audit_issues_for_chapter(
+    data_dir: &Path,
+    book_id: &str,
+    chapter_id: &str,
+) -> Result<usize, String> {
+    let _g = write_lock();
+    let mut story = load_story_from(data_dir, book_id)?;
+    let mut closed = 0usize;
+    if let Some(audit) = story.audit.as_mut() {
+        for issue in audit.issues.iter_mut() {
+            if (issue.status.is_empty() || issue.status == "pending")
+                && issue.chapter_ids.iter().any(|id| id == chapter_id)
+            {
+                issue.status = "resolved".into();
+                closed += 1;
+            }
         }
-        f.due_chapter = f.due_chapter.map(shift);
-        f.resolved_chapter = f.resolved_chapter.map(shift);
     }
+    if closed > 0 {
+        save_story_to(data_dir, &mut story)?;
+    }
+    Ok(closed)
+}
+
+/// v4.2：回收站列表（按删除时间倒序）
+#[tauri::command]
+pub fn list_trash_chapters(state: State<'_, AppState>, book_id: String) -> Result<Vec<crate::types::TrashChapter>, String> {
+    let dir = state.data_dir();
+    valid_book_id(&book_id)?;
+    let mut items = Vec::new();
+    if let Ok(entries) = fs::read_dir(trash_dir(&dir, &book_id)) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.ends_with(".json") {
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(entry.path()) {
+                if let Ok(record) = serde_json::from_str::<crate::types::TrashChapter>(&raw) {
+                    items.push(record);
+                }
+            }
+        }
+    }
+    items.sort_by(|a, b| b.deleted_at.cmp(&a.deleted_at));
+    Ok(items)
+}
+
+/// v4.2：恢复回收站章节（放回原卷原位置；章节 id 已存在则拒绝）
+#[tauri::command]
+pub fn restore_trash_chapter(state: State<'_, AppState>, book_id: String, trash_id: String) -> Result<Story, String> {
+    let dir = state.data_dir();
+    valid_book_id(&book_id)?;
+    if !valid_trash_id(&trash_id) {
+        return Err("无效的回收站记录 id".into());
+    }
+    let meta_path = trash_meta_path(&dir, &book_id, &trash_id);
+    let raw = fs::read_to_string(&meta_path).map_err(|_| "回收站记录不存在".to_string())?;
+    let record: crate::types::TrashChapter =
+        serde_json::from_str(&raw).map_err(|e| format!("回收站记录损坏：{e}"))?;
+    let content = fs::read_to_string(trash_content_path(&dir, &book_id, &trash_id)).unwrap_or_default();
+
+    let _g = write_lock();
+    let mut story = load_story_from(&dir, &book_id)?;
+    if story
+        .volumes
+        .iter()
+        .flat_map(|v| v.chapters.iter())
+        .any(|c| c.id == record.chapter.id)
+    {
+        return Err("该章节已存在（可能已恢复过），请先刷新目录".into());
+    }
+    let vi = story
+        .volumes
+        .iter()
+        .position(|v| v.id == record.volume_id)
+        .unwrap_or(0);
+    let volume = story.volumes.get_mut(vi).ok_or("该书没有卷，无法恢复章节")?;
+    let at = record.index.min(volume.chapters.len());
+    volume.chapters.insert(at, record.chapter.clone());
+    save_story_to(&dir, &mut story)?;
+    atomic_write(&chapter_file(&dir, &book_id, &record.chapter.id), &content)?;
+    let _ = fs::remove_file(&meta_path);
+    let _ = fs::remove_file(trash_content_path(&dir, &book_id, &trash_id));
+    Ok(story)
+}
+
+/// v4.2：清空回收站
+#[tauri::command]
+pub fn empty_trash(state: State<'_, AppState>, book_id: String) -> Result<(), String> {
+    let dir = state.data_dir();
+    valid_book_id(&book_id)?;
+    let _g = write_lock();
+    if let Ok(entries) = fs::read_dir(trash_dir(&dir, &book_id)) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.ends_with(".json") || name.ends_with(".md") {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
+
+/// 埋设章被删 → 回到待确认；期望回收/已回收章被删 → 清空该引用。
+pub fn detach_chapter_refs(story: &mut Story, chapter_id: &str) {
+    for f in story.foreshadows.iter_mut() {
+        if f.plant_chapter_id == chapter_id {
+            f.status = crate::types::FS_PENDING.to_string();
+            f.plant_chapter_id.clear();
+            f.plant_chapter = 0;
+        }
+        if f.due_chapter_id.as_deref() == Some(chapter_id) {
+            f.due_chapter_id = None;
+            f.due_chapter = None;
+        }
+        if f.resolved_chapter_id.as_deref() == Some(chapter_id) {
+            f.resolved_chapter_id = None;
+            f.resolved_chapter = None;
+        }
+    }
+    if let Some(audit) = story.audit.as_mut() {
+        for issue in audit.issues.iter_mut() {
+            issue.chapter_ids.retain(|id| id != chapter_id);
+        }
+    }
+    // 改稿计划是独立文件，条目按 chapter_id 执行；失效章节在执行时按文件缺失报错，不在此清理
+}
+
+/// 人物状态的 updated_chapter 仍按全书序号存储，删章后 > removed 的序号 −1
+fn shift_character_updates(story: &mut Story, removed: u32) {
     for state in story.character_states.iter_mut() {
         state.updated_chapter = if state.updated_chapter > removed as usize {
             state.updated_chapter - 1
@@ -1049,13 +1347,37 @@ pub fn load_revision_core(data_dir: &Path, book_id: &str, plan_id: &str) -> Opti
     if !path.exists() {
         return None;
     }
-    fs::read_to_string(path).ok().and_then(|raw| serde_json::from_str(&raw).ok())
+    let mut plan: crate::types::RevisionPlan = fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str(&raw).ok())?;
+    // v4.2：条目按 chapter_id 重算全书序号（章节已删 → 0，执行侧跳过）
+    if let Ok(story) = load_story_from(data_dir, book_id) {
+        sync_revision_plan(&story, &mut plan);
+    }
+    Some(plan)
+}
+
+/// v4.2：改稿条目的 chapter_id 是权威值，chapter_idx 只是派生缓存
+fn sync_revision_plan(story: &Story, plan: &mut crate::types::RevisionPlan) {
+    let ordered: Vec<&str> = story
+        .volumes
+        .iter()
+        .flat_map(|v| v.chapters.iter().map(|c| c.id.as_str()))
+        .collect();
+    for item in plan.items.iter_mut() {
+        item.chapter_idx = ordered
+            .iter()
+            .position(|id| *id == item.chapter_id)
+            .map(|p| p as u32 + 1)
+            .unwrap_or(0);
+    }
 }
 
 /// 列出书籍下全部改稿计划（按创建时间倒序；损坏的单个文件跳过不报错）
 pub fn list_revisions_core(data_dir: &Path, book_id: &str) -> Result<Vec<crate::types::RevisionPlan>, String> {
     valid_book_id(book_id)?;
     let dir = revisions_dir(data_dir, book_id);
+    let story = load_story_from(data_dir, book_id).ok();
     let mut plans = Vec::new();
     if let Ok(entries) = fs::read_dir(&dir) {
         for entry in entries.filter_map(|e| e.ok()) {
@@ -1064,7 +1386,10 @@ pub fn list_revisions_core(data_dir: &Path, book_id: &str) -> Result<Vec<crate::
                 continue;
             }
             if let Ok(raw) = fs::read_to_string(entry.path()) {
-                if let Ok(plan) = serde_json::from_str::<crate::types::RevisionPlan>(&raw) {
+                if let Ok(mut plan) = serde_json::from_str::<crate::types::RevisionPlan>(&raw) {
+                    if let Some(story) = &story {
+                        sync_revision_plan(story, &mut plan);
+                    }
                     plans.push(plan);
                 }
             }
@@ -2007,11 +2332,12 @@ mod tests {
             title: "生锈的钥匙".into(),
             desc: "主角在阁楼发现一把生锈的钥匙".into(),
             keywords: vec!["钥匙".into(), "阁楼".into()],
-            plant_chapter: 3,
+            plant_chapter: 1,
             status: crate::types::FS_PLANTED.into(),
             due_chapter: Some(13),
             resolved_chapter: None,
             auto: false,
+            ..Default::default()
         });
         save_story_to(tmp.path(), &mut story).unwrap();
         let loaded = load_story_from(tmp.path(), "rt-1").unwrap();
@@ -2019,8 +2345,9 @@ mod tests {
         let f = &loaded.foreshadows[0];
         assert_eq!(f.title, "生锈的钥匙");
         assert_eq!(f.keywords, vec!["钥匙".to_string(), "阁楼".to_string()]);
-        assert_eq!(f.plant_chapter, 3);
-        assert_eq!(f.due_chapter, Some(13));
+        assert_eq!(f.plant_chapter, 1);
+        assert_eq!(f.plant_chapter_id, "ch-1", "旧稿按序号回填权威 id");
+        assert_eq!(f.due_chapter, Some(13), "未来回收章保留序号计划");
         assert_eq!(f.status, crate::types::FS_PLANTED);
         // save 会刷新 updatedAt
         assert_ne!(loaded.updated_at, "2026-01-01T00:00:00Z");
@@ -2029,6 +2356,172 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&raw).unwrap();
         assert!(v.get("foreshadows").is_some());
         assert!(v["foreshadows"][0].get("plantChapter").is_some(), "应输出 camelCase 键");
+    }
+
+    /* ----- v4.2：章节引用 id 为权威 ----- */
+
+    #[test]
+    fn test_sync_chapter_refs_migrates_legacy_and_follows_reorder() {
+        let mut story = Story {
+            id: "b".into(),
+            volumes: vec![Volume {
+                id: "v1".into(),
+                title: "卷".into(),
+                chapters: ["c1", "c2", "c3"]
+                    .iter()
+                    .map(|id| ChapterMeta { id: id.to_string(), ..Default::default() })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        story.foreshadows = vec![ForeshadowItem {
+            id: "f1".into(),
+            plant_chapter: 2,
+            due_chapter: Some(3),
+            status: "planted".into(),
+            ..Default::default()
+        }];
+        story.audit = Some(crate::types::AuditReport {
+            issues: vec![crate::types::AuditIssue {
+                chapter_refs: vec![1, 3],
+                ..Default::default()
+            }],
+            ..Default::default()
+        });
+
+        sync_chapter_refs(&mut story);
+
+        assert_eq!(story.foreshadows[0].plant_chapter_id, "c2", "旧稿按序号回填 id");
+        assert_eq!(story.foreshadows[0].due_chapter_id.as_deref(), Some("c3"));
+        assert_eq!(story.audit.as_ref().unwrap().issues[0].chapter_ids, vec!["c1", "c3"]);
+        assert_eq!(story.audit.as_ref().unwrap().issues[0].chapter_refs, vec![1, 3]);
+        // 旧报告 id 由内容哈希生成，重复读取保持一致
+        let legacy_id = story.audit.as_ref().unwrap().issues[0].id.clone();
+        let mut reloaded = story.clone();
+        reloaded.audit.as_mut().unwrap().issues[0].id.clear();
+        sync_chapter_refs(&mut reloaded);
+        assert_eq!(reloaded.audit.as_ref().unwrap().issues[0].id, legacy_id);
+        assert!(!legacy_id.is_empty());
+
+        // 章序调换后，id 不变、序号跟随新位置
+        story.volumes[0].chapters.swap(1, 2); // c1, c3, c2
+        sync_chapter_refs(&mut story);
+        assert_eq!(story.foreshadows[0].plant_chapter, 3, "c2 移到第 3 章");
+        assert_eq!(story.foreshadows[0].due_chapter, Some(2), "c3 移到第 2 章");
+        assert_eq!(story.audit.as_ref().unwrap().issues[0].chapter_refs, vec![1, 2]);
+    }
+
+    #[test]
+    fn test_sync_revision_plan_uses_chapter_id() {
+        let story = Story {
+            id: "b".into(),
+            volumes: vec![Volume {
+                id: "v1".into(),
+                title: "卷".into(),
+                chapters: ["c1", "c2"]
+                    .iter()
+                    .map(|id| ChapterMeta { id: id.to_string(), ..Default::default() })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let mut plan = crate::types::RevisionPlan {
+            items: vec![
+                crate::types::RevisionItem { chapter_id: "c2".into(), chapter_idx: 99, ..Default::default() },
+                crate::types::RevisionItem { chapter_id: "gone".into(), chapter_idx: 1, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        sync_revision_plan(&story, &mut plan);
+        assert_eq!(plan.items[0].chapter_idx, 2);
+        assert_eq!(plan.items[1].chapter_idx, 0, "章节已删除 → 0，执行侧跳过");
+    }
+
+    /* ----- v4.2：回收站 + 审计自动关闭 ----- */
+
+    #[test]
+    fn test_snapshot_chapter_to_trash_keeps_content_and_position() {
+        let tmp = TempDir::new("trash-snapshot");
+        let story = Story {
+            id: "b".into(),
+            volumes: vec![Volume {
+                id: "v1".into(),
+                title: "第一卷".into(),
+                chapters: ["c1", "c2"]
+                    .iter()
+                    .map(|id| ChapterMeta { id: id.to_string(), title: format!("章{id}"), ..Default::default() })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let chapter_path = chapter_file(tmp.path(), "b", "c1");
+        fs::create_dir_all(chapter_path.parent().unwrap()).unwrap();
+        atomic_write(&chapter_path, "第一章正文").unwrap();
+        snapshot_chapter_to_trash(tmp.path(), "b", &story, "c1").unwrap();
+
+        let entries: Vec<_> = fs::read_dir(trash_dir(tmp.path(), "b"))
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .collect();
+        assert_eq!(entries.len(), 2, "元数据 + 正文各一份");
+        let meta_file = entries
+            .iter()
+            .find(|e| e.file_name().to_string_lossy().ends_with(".json"))
+            .unwrap();
+        let record: crate::types::TrashChapter =
+            serde_json::from_str(&fs::read_to_string(meta_file.path()).unwrap()).unwrap();
+        assert_eq!(record.chapter.id, "c1");
+        assert_eq!(record.volume_id, "v1");
+        assert_eq!((record.order, record.index), (1, 0));
+        let content = fs::read_to_string(trash_content_path(tmp.path(), "b", &record.trash_id)).unwrap();
+        assert_eq!(content, "第一章正文");
+    }
+
+    #[test]
+    fn test_resolve_audit_issues_for_chapter_only_pending() {
+        let tmp = TempDir::new("audit-autoclose");
+        fs::create_dir_all(books_dir(tmp.path()).join("b")).unwrap();
+        let mut story = Story {
+            id: "b".into(),
+            volumes: vec![Volume {
+                id: "v1".into(),
+                title: "卷".into(),
+                chapters: ["c1", "c2"]
+                    .iter()
+                    .map(|id| ChapterMeta { id: id.to_string(), ..Default::default() })
+                    .collect(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        story.audit = Some(crate::types::AuditReport {
+            issues: vec![
+                crate::types::AuditIssue {
+                    id: "i1".into(),
+                    status: "pending".into(),
+                    chapter_ids: vec!["c1".into()],
+                    ..Default::default()
+                },
+                crate::types::AuditIssue {
+                    id: "i2".into(),
+                    status: "ignored".into(),
+                    chapter_ids: vec!["c1".into()],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        });
+        save_story_to(tmp.path(), &mut story).unwrap();
+
+        let closed = resolve_audit_issues_for_chapter(tmp.path(), "b", "c1").unwrap();
+        assert_eq!(closed, 1);
+        let reloaded = load_story_from(tmp.path(), "b").unwrap();
+        let issues = reloaded.audit.unwrap().issues;
+        assert_eq!(issues[0].status, "resolved");
+        assert_eq!(issues[1].status, "ignored", "忽略项不被覆盖");
     }
 
     /* ----- 章节备份：5 份滚动 + force ----- */
@@ -2546,9 +3039,11 @@ mod tests {
             scope: "whole".into(),
             issues: vec![crate::types::AuditIssue {
                 chapter_refs: vec![1, 3],
+                chapter_ids: vec![],
                 kind: "人设".into(),
                 description: "主角性格前后不一".into(),
                 suggestion: "统一为冷峻基调".into(),
+                ..Default::default()
             }],
         });
         save_story_to(tmp.path(), &mut story2).unwrap();
@@ -2969,43 +3464,56 @@ mod tests {
         assert!((read_json_salvage::<crate::types::UsageFile>(&tmp.path().join("nope.json"))).is_none());
     }
 
-    /// 删章后伏笔/人物状态的全书序号重排
+    /// 删章后：指向被删章的引用失效，其余引用按 chapter_id 重算序号
     #[test]
-    fn test_shift_chapter_indices_after_delete() {
-        let mut story = Story { id: "b".into(), ..Default::default() };
+    fn test_delete_chapter_recomputes_refs_from_ids() {
+        let mut story = Story {
+            id: "b".into(),
+            volumes: vec![crate::types::Volume {
+                id: "v1".into(),
+                title: "卷".into(),
+                chapters: ["c1", "c2", "c3", "c4", "c5"]
+                    .iter()
+                    .map(|id| crate::types::ChapterMeta { id: id.to_string(), ..Default::default() })
+                    .collect(),
+                outline: String::new(),
+            }],
+            ..Default::default()
+        };
         story.foreshadows = vec![
             ForeshadowItem {
                 id: "f1".into(),
                 title: "钥匙".into(),
-                desc: String::new(),
-                keywords: vec![],
-                plant_chapter: 2, // 被删的章 → 保留编号并标记待确认
+                plant_chapter: 2,
+                plant_chapter_id: "c2".into(),
                 status: "planted".into(),
-                due_chapter: Some(10),
-                resolved_chapter: None,
-                auto: false,
+                due_chapter: Some(5),
+                due_chapter_id: Some("c5".into()),
+                ..Default::default()
             },
             ForeshadowItem {
                 id: "f2".into(),
                 title: "照片".into(),
-                desc: String::new(),
-                keywords: vec![],
-                plant_chapter: 5, // > 2 → 4
+                plant_chapter: 5,
+                plant_chapter_id: "c5".into(),
                 status: "planted".into(),
-                due_chapter: Some(12), // → 11
-                resolved_chapter: Some(9), // → 8
-                auto: false,
+                due_chapter: Some(5),
+                due_chapter_id: Some("c5".into()),
+                resolved_chapter: Some(4),
+                resolved_chapter_id: Some("c4".into()),
+                ..Default::default()
             },
             ForeshadowItem {
                 id: "f3".into(),
                 title: "旧物".into(),
-                desc: String::new(),
-                keywords: vec![],
-                plant_chapter: 1, // < 2 不动
+                plant_chapter: 1,
+                plant_chapter_id: "c1".into(),
                 status: "resolved".into(),
                 due_chapter: Some(1),
+                due_chapter_id: Some("c1".into()),
                 resolved_chapter: Some(1),
-                auto: false,
+                resolved_chapter_id: Some("c1".into()),
+                ..Default::default()
             },
         ];
         story.character_states = vec![crate::types::CharacterState {
@@ -3013,13 +3521,16 @@ mod tests {
             updated_chapter: 7, // → 6
             ..Default::default()
         }];
-        shift_chapter_indices(&mut story, 2);
+        story.volumes[0].chapters.retain(|c| c.id != "c2");
+        detach_chapter_refs(&mut story, "c2");
+        shift_character_updates(&mut story, 2);
+        sync_chapter_refs(&mut story);
         let f = &story.foreshadows;
-        assert_eq!(f[0].plant_chapter, 2, "被删章上的伏笔保留编号");
-        assert_eq!(f[0].status, crate::types::FS_PENDING, "标记待确认");
-        assert_eq!(f[0].due_chapter, Some(9));
-        assert_eq!((f[1].plant_chapter, f[1].due_chapter, f[1].resolved_chapter), (4, Some(11), Some(8)));
-        assert_eq!((f[2].plant_chapter, f[2].resolved_chapter), (1, Some(1)), "删章之前的序号不动");
+        assert_eq!(f[0].status, crate::types::FS_PENDING, "埋设章被删 → 待确认");
+        assert_eq!((f[0].plant_chapter, f[0].plant_chapter_id.as_str()), (0, ""), "失效引用清空");
+        assert_eq!((f[0].due_chapter, f[0].due_chapter_id.as_deref()), (Some(4), Some("c5")), "c5 前移一位");
+        assert_eq!((f[1].plant_chapter, f[1].due_chapter, f[1].resolved_chapter), (4, Some(4), Some(3)));
+        assert_eq!((f[2].plant_chapter, f[2].due_chapter, f[2].resolved_chapter), (1, Some(1), Some(1)));
         assert_eq!(story.character_states[0].updated_chapter, 6);
     }
 

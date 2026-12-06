@@ -25,6 +25,21 @@ pub struct ChapterMeta {
     pub draft: Option<String>,
 }
 
+/// v4.2：章节回收站记录（正文单独存 trash/<id>.md，元数据存 trash/<id>.json）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TrashChapter {
+    pub trash_id: String,
+    pub chapter: ChapterMeta,
+    pub volume_id: String,
+    pub volume_title: String,
+    /// 删除时的全书序号（展示用）
+    pub order: u32,
+    /// 原卷内下标（恢复时尽量放回原位）
+    pub index: usize,
+    pub deleted_at: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Volume {
@@ -202,12 +217,18 @@ pub struct ForeshadowItem {
     pub title: String,
     pub desc: String,
     pub keywords: Vec<String>,
-    /// 埋设章（全书序号，从 1 起）
+    /// 埋设章（全书序号，从 1 起；v4.2 起为派生缓存，权威值是 plant_chapter_id）
     pub plant_chapter: u32,
+    /// v4.2：埋设章 id（权威值；旧稿启动时按序号回填）
+    pub plant_chapter_id: String,
     pub status: String,
-    /// 期望回收章（全书序号），超期未回收 → 债务告警
+    /// 期望回收章（全书序号；派生缓存）
     pub due_chapter: Option<u32>,
+    /// v4.2：期望回收章 id（权威值）
+    pub due_chapter_id: Option<String>,
     pub resolved_chapter: Option<u32>,
+    /// v4.2：回收章 id（权威值）
+    pub resolved_chapter_id: Option<String>,
     /// true = 全自动入账（跳过待确认）
     pub auto: bool,
 }
@@ -532,8 +553,14 @@ pub struct ChapterBackupInfo {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AuditIssue {
-    /// 涉及章节（全书序号，从 1 起）
+    /// v4.2：稳定标识（旧报告加载时补 uuid）
+    pub id: String,
+    /// v4.2：pending | ignored | resolved（旧报告补 pending）
+    pub status: String,
+    /// 涉及章节（全书序号，从 1 起；v4.2 起为派生缓存，权威值是 chapter_ids）
     pub chapter_refs: Vec<u32>,
+    /// v4.2：涉及章节 id（权威值；旧报告读取时按序号回填）
+    pub chapter_ids: Vec<String>,
     #[serde(rename = "type")]
     pub kind: String,
     pub description: String,

@@ -50,6 +50,7 @@ import type {
   StylecardDoneEvent,
   StylecardErrorEvent,
   StylecardProgressEvent,
+  TrashChapter,
   UsageSummary,
   BudgetOverview,
   WorldEntry,
@@ -191,6 +192,9 @@ const api: Api = {
   createChapter: (bookId, volumeId, title) => invoke<Story>('create_chapter', { bookId, volumeId, title }),
   createVolume: (bookId, title) => invoke<Story>('create_volume', { bookId, title }),
   deleteChapter: (bookId, chapterId) => invoke<Story>('delete_chapter', { bookId, chapterId }),
+  listTrashChapters: (bookId) => invoke<TrashChapter[]>('list_trash_chapters', { bookId }),
+  restoreTrashChapter: (bookId, trashId) => invoke<Story>('restore_trash_chapter', { bookId, trashId }),
+  emptyTrash: (bookId) => invoke<void>('empty_trash', { bookId }),
   saveStory: (bookId, story) => invoke<void>('save_story', { bookId, story }),
 
   /* ----- LLM 配置与流式 AI ----- */
@@ -293,6 +297,8 @@ const api: Api = {
   auditAbort: () => {
     void invoke('audit_abort')
   },
+  setAuditIssueStatus: (bookId, issueId, status) =>
+    invoke<Story>('set_audit_issue_status', { bookId, issueId, status }),
   onAuditProgress: (listener) => on<AuditProgressEvent>('audit://progress', listener),
   onAuditDone: (listener) => on<AuditDoneEvent>('audit://done', listener),
 

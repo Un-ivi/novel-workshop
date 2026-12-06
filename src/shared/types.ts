@@ -25,6 +25,18 @@ export interface ChapterMeta {
   draft?: string
 }
 
+/** v4.2：章节回收站记录（正文存独立 md，列表只回传元数据） */
+export interface TrashChapter {
+  trashId: string
+  chapter: ChapterMeta
+  volumeId: string
+  volumeTitle: string
+  /** 删除时的全书序号（展示用） */
+  order: number
+  index: number
+  deletedAt: string
+}
+
 /** 伏笔状态机 */
 export type ForeshadowStatus = 'pendingConfirm' | 'planted' | 'due' | 'resolved'
 
@@ -34,12 +46,18 @@ export interface ForeshadowItem {
   title: string
   desc: string
   keywords: string[]
-  /** 埋设章（全书序号，从 1 起） */
+  /** 埋设章（全书序号，从 1 起；v4.2 起为派生缓存） */
   plantChapter: number
+  /** v4.2：埋设章 id（权威值；旧稿读取时由后端回填） */
+  plantChapterId?: string
   status: ForeshadowStatus
   /** 期望回收章 */
   dueChapter?: number
+  /** v4.2：期望回收章 id（章节已存在时由后端回填） */
+  dueChapterId?: string
   resolvedChapter?: number
+  /** v4.2：回收章 id（权威值） */
+  resolvedChapterId?: string
   /** true = 全自动入账 */
   auto: boolean
 }
@@ -521,8 +539,14 @@ export type AuditIssueType = '人设' | '时间线' | '伏笔' | '设定矛盾' 
 
 /** 审计问题条目（type 键为 LLM/UI 约定） */
 export interface AuditIssue {
-  /** 涉及章节（全书序号，从 1 起） */
+  /** v4.2：稳定标识（旧报告由后端加载时补齐） */
+  id?: string
+  /** v4.2：pending | ignored | resolved（旧报告默认 pending） */
+  status?: 'pending' | 'ignored' | 'resolved' | string
+  /** 涉及章节（全书序号，从 1 起；v4.2 起为派生缓存） */
   chapterRefs: number[]
+  /** v4.2：涉及章节 id（权威值；旧报告由后端按序号回填） */
+  chapterIds?: string[]
   type: AuditIssueType | string
   description: string
   suggestion: string
@@ -683,6 +707,10 @@ export interface Api {
   createChapter(bookId: string, volumeId: string, title: string): Promise<Story>
   createVolume(bookId: string, title: string): Promise<Story>
   deleteChapter(bookId: string, chapterId: string): Promise<Story>
+  /** v4.2：章节回收站（列表 / 恢复 / 清空） */
+  listTrashChapters(bookId: string): Promise<TrashChapter[]>
+  restoreTrashChapter(bookId: string, trashId: string): Promise<Story>
+  emptyTrash(bookId: string): Promise<void>
   saveStory(bookId: string, story: Story): Promise<void>
 
   /* ----- LLM 配置与流式 AI ----- */
@@ -727,6 +755,8 @@ export interface Api {
   /* ----- 全书一致性审计（v2.2） ----- */
   runBookAudit(bookId: string, scope: 'whole' | 'volume', volumeIdx?: number): Promise<AuditReport>
   auditAbort(): void
+  /** v4.2：更新单条审计问题状态（pending | ignored | resolved），返回同步后的整本书 */
+  setAuditIssueStatus(bookId: string, issueId: string, status: 'pending' | 'ignored' | 'resolved'): Promise<Story>
   onAuditProgress(listener: (e: AuditProgressEvent) => void): () => void
   onAuditDone(listener: (e: AuditDoneEvent) => void): () => void
 

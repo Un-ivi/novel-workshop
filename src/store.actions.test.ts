@@ -20,6 +20,7 @@ let restoreChapterBackup: ReturnType<typeof vi.fn>
 let listCharacterRelations: ReturnType<typeof vi.fn>
 let saveCharacterRelation: ReturnType<typeof vi.fn>
 let deleteCharacterRelation: ReturnType<typeof vi.fn>
+let saveRevision: ReturnType<typeof vi.fn>
 
 beforeAll(async () => {
   saveStory = vi.fn().mockResolvedValue(undefined)
@@ -29,6 +30,7 @@ beforeAll(async () => {
   listCharacterRelations = vi.fn(async () => [])
   saveCharacterRelation = vi.fn(async () => [])
   deleteCharacterRelation = vi.fn(async () => [])
+  saveRevision = vi.fn(async (_bookId: string, plan: { id: string }) => ({ ...plan, id: 'rev_test' }))
   // store 模块加载即读取 localStorage / 运行时调用 window.api，node 环境下先补桩
   ;(globalThis as unknown as { localStorage: unknown }).localStorage = {
     getItem: () => null,
@@ -43,7 +45,8 @@ beforeAll(async () => {
       restoreChapterBackup,
       listCharacterRelations,
       saveCharacterRelation,
-      deleteCharacterRelation
+      deleteCharacterRelation,
+      saveRevision
     },
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout
@@ -109,6 +112,46 @@ describe('store 故事圣经 / 三级大纲动作', () => {
   it('setVolumeOutline 卷不存在时不落盘', async () => {
     await useStore.getState().setVolumeOutline('missing', '内容')
     expect(saveStory).not.toHaveBeenCalled()
+  })
+})
+
+/* ---------- v4.2：问题 → 行动 ---------- */
+
+describe('store 问题转改稿', () => {
+  it('createRevisionFromChapters 按章节 id 建待确认计划并去重', async () => {
+    saveRevision.mockClear()
+    useStore.setState({ story: chapterStory() as never, revisionPlans: [], activeRevisionId: null })
+    const id = await useStore.getState().createRevisionFromChapters(
+      ['c2', 'missing', 'c2'],
+      '处理审计问题',
+      { c2: '统一设定' }
+    )
+    expect(id).toBe('rev_test')
+    expect(saveRevision).toHaveBeenCalledTimes(1)
+    const plan = useStore.getState().revisionPlans[0]
+    expect(plan.items).toHaveLength(1)
+    expect(plan.items[0]).toMatchObject({
+      chapterId: 'c2',
+      chapterIdx: 2,
+      title: '第二章',
+      notes: '统一设定',
+      state: 'planned'
+    })
+  })
+
+  it('无有效章节时不创建计划', async () => {
+    saveRevision.mockClear()
+    useStore.setState({ story: chapterStory() as never, revisionPlans: [] })
+    const id = await useStore.getState().createRevisionFromChapters(['missing'], '指令', {})
+    expect(id).toBeNull()
+    expect(saveRevision).not.toHaveBeenCalled()
+  })
+
+  it('dismissLintFinding 本会话内去重', () => {
+    useStore.setState({ dismissedLint: [] })
+    useStore.getState().dismissLintFinding('rule#1')
+    useStore.getState().dismissLintFinding('rule#1')
+    expect(useStore.getState().dismissedLint).toEqual(['rule#1'])
   })
 })
 

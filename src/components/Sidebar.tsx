@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store'
 import BlueprintViewer from './BlueprintViewer'
+import type { TrashChapter } from '../shared/types'
 
 /** 左侧：卷/章两级目录树（支撑超长篇） */
 export default function Sidebar() {
@@ -10,6 +11,9 @@ export default function Sidebar() {
   const addChapter = useStore((s) => s.addChapter)
   const addVolume = useStore((s) => s.addVolume)
   const removeChapter = useStore((s) => s.removeChapter)
+  const listTrash = useStore((s) => s.listTrash)
+  const restoreTrash = useStore((s) => s.restoreTrash)
+  const emptyTrash = useStore((s) => s.emptyTrash)
   const setView = useStore((s) => s.setView)
   const openHookPicker = useStore((s) => s.openHookPicker)
   // v2.3（R6）：流水线运行期间禁用增删章（并发写 story.json 会与流水线保存互相覆盖）
@@ -23,6 +27,16 @@ export default function Sidebar() {
   const [volumeTitle, setVolumeTitle] = useState('')
   /* v2.8：蓝图原文只读弹窗 */
   const [bpOpen, setBpOpen] = useState(false)
+  /* v4.2：章节回收站 */
+  const [trashOpen, setTrashOpen] = useState(false)
+  const [trashItems, setTrashItems] = useState<TrashChapter[]>([])
+  const [trashMsg, setTrashMsg] = useState<string | null>(null)
+
+  const openTrash = async () => {
+    setTrashOpen(true)
+    setTrashMsg(null)
+    setTrashItems(await listTrash())
+  }
 
   useEffect(() => {
     void loadBackupSettings()
@@ -194,6 +208,77 @@ export default function Sidebar() {
       <div className="shrink-0 border-t border-[var(--border)] p-3">
         {/* v2.8：蓝图原文只读弹窗 */}
         {bpOpen && <BlueprintViewer bookId={story.id} bookTitle={story.title} onClose={() => setBpOpen(false)} />}
+        {/* v4.2：章节回收站 */}
+        <button
+          onClick={() => void openTrash()}
+          className="mb-2 w-full rounded-xl border border-[var(--border)] py-2 text-xs text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+        >
+          回收站
+        </button>
+        {trashOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6"
+            onClick={() => setTrashOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="max-h-[70vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5 shadow-xl"
+            >
+              <div className="mb-3 flex items-center justify-between">
+                <h3 className="text-sm font-bold">章节回收站</h3>
+                <button
+                  onClick={() => setTrashOpen(false)}
+                  className="rounded px-1 text-xs text-[var(--dim)] hover:text-[var(--text)]"
+                >
+                  ✕
+                </button>
+              </div>
+              {trashMsg && <p className="mb-2 text-xs text-[var(--accent)]">{trashMsg}</p>}
+              {trashItems.length === 0 ? (
+                <p className="py-8 text-center text-xs text-[var(--dim)]">回收站是空的。</p>
+              ) : (
+                <>
+                  <ul className="space-y-2">
+                    {trashItems.map((t) => (
+                      <li
+                        key={t.trashId}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 py-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-sm">{t.chapter.title || '未命名章节'}</p>
+                          <p className="mt-0.5 text-[10px] text-[var(--dim)]">
+                            {t.volumeTitle} · 原第{t.order}章 · {new Date(t.deletedAt).toLocaleString()}
+                          </p>
+                        </div>
+                        <button
+                          onClick={async () => {
+                            const ok = await restoreTrash(t.trashId)
+                            setTrashMsg(ok ? '已恢复' : '恢复失败：章节可能已存在，请刷新目录')
+                            if (ok) setTrashItems(await listTrash())
+                          }}
+                          className="shrink-0 rounded-lg border border-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                        >
+                          恢复
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                  <button
+                    onClick={async () => {
+                      if (!window.confirm('清空回收站后无法恢复，确定吗？')) return
+                      const ok = await emptyTrash()
+                      setTrashItems(ok ? [] : trashItems)
+                      setTrashMsg(ok ? '回收站已清空' : '清空失败')
+                    }}
+                    className="mt-3 w-full rounded-lg border border-red-400/40 py-2 text-xs text-red-400 transition-colors hover:bg-red-400/10"
+                  >
+                    清空回收站
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
         {addingVolume ? (
           <div className="animate-scale flex gap-1.5">
             <input

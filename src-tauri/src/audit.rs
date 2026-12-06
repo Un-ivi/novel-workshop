@@ -60,10 +60,13 @@ pub fn parse_audit_issues(raw: &serde_json::Value) -> Vec<AuditIssue> {
                 .to_string();
             let kind = if kind.is_empty() { "设定矛盾".to_string() } else { kind };
             Some(AuditIssue {
+                id: uuid::Uuid::new_v4().to_string(),
+                status: "pending".into(),
                 chapter_refs: it["chapterRefs"]
                     .as_array()
                     .map(|a| a.iter().filter_map(|x| x.as_u64().map(|n| n as u32)).collect())
                     .unwrap_or_default(),
+                chapter_ids: vec![],
                 kind,
                 description,
                 suggestion: it["suggestion"].as_str().unwrap_or("").trim().to_string(),
@@ -305,6 +308,32 @@ async fn run_audit_inner(
 
 /* ---------- 单元测试（纯函数，无网络） ---------- */
 
+/// v4.2：问题状态流转（pending / ignored / resolved），供「问题 → 行动」闭环使用
+#[tauri::command]
+pub fn set_audit_issue_status(
+    state: State<'_, AppState>,
+    book_id: String,
+    issue_id: String,
+    status: String,
+) -> Result<Story, String> {
+    let next = status.trim();
+    if !matches!(next, "pending" | "ignored" | "resolved") {
+        return Err(format!("未知问题状态：{status}"));
+    }
+    let dir = state.data_dir();
+    let _g = storage::write_lock();
+    let mut story = storage::load_story_from(&dir, &book_id)?;
+    let audit = story.audit.as_mut().ok_or("当前没有审计报告")?;
+    let issue = audit
+        .issues
+        .iter_mut()
+        .find(|i| i.id == issue_id)
+        .ok_or("审计问题不存在或已被新报告替换")?;
+    issue.status = next.to_string();
+    storage::save_story_to(&dir, &mut story)?;
+    Ok(story)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -355,9 +384,11 @@ mod tests {
     fn issue(kind: &str, desc: &str, refs: &[u32]) -> AuditIssue {
         AuditIssue {
             chapter_refs: refs.to_vec(),
+            chapter_ids: vec![],
             kind: kind.into(),
             description: desc.into(),
             suggestion: "建议".into(),
+            ..Default::default()
         }
     }
 
@@ -525,6 +556,7 @@ mod tests {
             due_chapter: Some(11),
             resolved_chapter: None,
             auto: false,
+            ..Default::default()
         });
         story.foreshadows.push(ForeshadowItem {
             id: "f2".into(),
@@ -536,6 +568,7 @@ mod tests {
             due_chapter: None,
             resolved_chapter: None,
             auto: false,
+            ..Default::default()
         });
         story.foreshadows.push(ForeshadowItem {
             id: "f3".into(),
@@ -547,6 +580,7 @@ mod tests {
             due_chapter: Some(3),
             resolved_chapter: Some(5),
             auto: false,
+            ..Default::default()
         });
         let list = foreshadow_list_text(&story);
         assert!(list.contains("生锈的钥匙") && list.contains("planted"), "planted 应在清单：{list}");

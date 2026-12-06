@@ -29,6 +29,15 @@ function ForeshadowForm({ draft, onDone }: { draft: ForeshadowItem | null; onDon
     (s) =>
       s.story?.volumes.flatMap((v) => v.chapters).findIndex((c) => c.id === s.chapterId) ?? -1
   )
+  const chapters = story?.volumes.flatMap((v) => v.chapters) ?? []
+  const currentOrder = chapterOrder >= 0 ? chapterOrder + 1 : 0
+  // v4.2：埋设章以 id 为准；新条目默认落在当前章，避免指向尚未创建的“下一章”
+  const plantIndex = draft?.plantChapterId
+    ? chapters.findIndex((c) => c.id === draft.plantChapterId) + 1
+    : draft
+      ? draft.plantChapter
+      : (currentOrder || 1)
+  const plantId = chapters[plantIndex - 1]?.id ?? draft?.plantChapterId ?? ''
   const [title, setTitle] = useState(draft?.title ?? '')
   const [desc, setDesc] = useState(draft?.desc ?? '')
   const [keywords, setKeywords] = useState(draft?.keywords.join('、') ?? '')
@@ -36,16 +45,17 @@ function ForeshadowForm({ draft, onDone }: { draft: ForeshadowItem | null; onDon
 
   const save = async () => {
     if (!title.trim()) return
-    const plant = draft?.plantChapter ?? Math.max(1, chapterOrder + 1)
     await upsertForeshadow({
       id: draft?.id ?? crypto.randomUUID(),
       title: title.trim(),
       desc: desc.trim(),
       keywords: keywords.split(/[、,，\s]+/).filter(Boolean),
-      plantChapter: plant,
+      plantChapter: plantId ? chapters.findIndex((c) => c.id === plantId) + 1 : 0,
+      plantChapterId: plantId || undefined,
       status: draft?.status ?? 'planted',
       dueChapter: Number(dueChapter) > 0 ? Number(dueChapter) : undefined,
       resolvedChapter: draft?.resolvedChapter,
+      resolvedChapterId: draft?.resolvedChapterId,
       auto: draft?.auto ?? false
     })
     onDone()
@@ -101,6 +111,7 @@ export default function ForeshadowView() {
   const content = useStore((s) => s.content)
   const fsScanning = useStore((s) => s.fsScanning)
   const setView = useStore((s) => s.setView)
+  const selectChapter = useStore((s) => s.selectChapter)
   const confirmForeshadow = useStore((s) => s.confirmForeshadow)
   const resolveForeshadow = useStore((s) => s.resolveForeshadow)
   const reopenForeshadow = useStore((s) => s.reopenForeshadow)
@@ -116,7 +127,12 @@ export default function ForeshadowView() {
   const items = story?.foreshadows ?? []
   const filtered = useMemo(() => {
     const list = filter === 'all' ? items : items.filter((f) => f.status === filter)
-    return [...list].sort((a, b) => a.plantChapter - b.plantChapter)
+    // 失效埋设章（序号 0）排到最后，其余按全书序号升序
+    return [...list].sort((a, b) => {
+      const aMissing = a.plantChapter <= 0 ? 1 : 0
+      const bMissing = b.plantChapter <= 0 ? 1 : 0
+      return aMissing - bMissing || a.plantChapter - b.plantChapter
+    })
   }, [items, filter])
 
   const counts = useMemo(() => {
@@ -127,6 +143,15 @@ export default function ForeshadowView() {
 
   const pending = items.filter((f) => f.status === 'pendingConfirm').length
   const overdue = items.filter((f) => f.status === 'due').length
+  const chapters = story?.volumes.flatMap((v) => v.chapters) ?? []
+
+  /** v4.2：按 id 定位埋设章（旧数据回落全书序号） */
+  const jumpTo = (f: ForeshadowItem) => {
+    const id = f.plantChapterId || chapters[f.plantChapter - 1]?.id
+    if (!id) return
+    void selectChapter(id)
+    setView('write')
+  }
 
   if (!story) {
     return (
@@ -225,7 +250,14 @@ export default function ForeshadowView() {
             style={{ animationDelay: `${Math.min(i * 0.04, 0.4)}s` }}
           >
             <div className="flex flex-wrap items-center gap-2.5">
-              <span className="rounded-md bg-[var(--panel2)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--dim)]">第 {f.plantChapter} 章埋设</span>
+              <button
+                onClick={() => jumpTo(f)}
+                disabled={f.plantChapter <= 0 && !f.plantChapterId}
+                title={f.plantChapter > 0 ? '跳到埋设章' : '埋设章已删除'}
+                className="rounded-md bg-[var(--panel2)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--dim)] transition-colors hover:text-[var(--accent)] disabled:opacity-40"
+              >
+                {f.plantChapter > 0 ? `第 ${f.plantChapter} 章埋设` : '埋设章已删除，待重新确认'}
+              </button>
               <span className="font-semibold">{f.title}</span>
               <StatusBadge status={f.status} />
               {f.dueChapter != null && f.status !== 'resolved' && (

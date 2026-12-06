@@ -80,6 +80,7 @@ fn build_items(raw: &serde_json::Value, plant_chapter: u32, auto: bool) -> Vec<F
                 due_chapter: Some(plant_chapter + due_after),
                 resolved_chapter: None,
                 auto,
+                ..Default::default()
             }
         })
         .collect()
@@ -179,6 +180,7 @@ pub async fn foreshadow_crud(
             if let Some(f) = story.foreshadows.iter_mut().find(|f| f.id == fid) {
                 f.status = FS_PLANTED.into();
                 f.resolved_chapter = None;
+                f.resolved_chapter_id = None;
             }
         }
         "autoConfirm" => {
@@ -230,6 +232,7 @@ mod tests {
             due_chapter: due,
             resolved_chapter: None,
             auto: false,
+            ..Default::default()
         }
     }
 

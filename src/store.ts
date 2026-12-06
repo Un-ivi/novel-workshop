@@ -32,6 +32,7 @@ import type {
   StyleCardListItem,
   StyleCardRef,
   Theme,
+  TrashChapter,
   WorldSummary
 } from './shared/types'
 import { matchCards, matchKnowledge } from './shared/inject'
@@ -358,6 +359,17 @@ interface State {
   lintBook(): Promise<void>
   /** 对单条可疑项发起 AI 复核（用户按项显式触发） */
   lintAiReview(finding: LintFinding): Promise<void>
+  /** v4.2：本会话忽略的 lint 项（key = rule#chapter#character） */
+  dismissedLint: string[]
+  dismissLintFinding(key: string): void
+  /** v4.2：更新单条审计问题状态（返回同步后的整本书） */
+  setAuditIssueStatus(issueId: string, status: 'pending' | 'ignored' | 'resolved'): Promise<void>
+  /** v4.2：把若干章节加入一个新的改稿计划，返回计划 id（无有效章节返回 null） */
+  createRevisionFromChapters(
+    chapterIds: string[],
+    instruction: string,
+    notes: Record<string, string>
+  ): Promise<string | null>
   /* ----- v2：伏笔登记表 ----- */
   upsertForeshadow(item: ForeshadowItem): Promise<void>
   confirmForeshadow(id: string): Promise<void>
@@ -394,6 +406,10 @@ interface State {
   addChapter(volumeId: string, title: string): Promise<void>
   addVolume(title: string): Promise<void>
   removeChapter(id: string): Promise<void>
+  /** v4.2：章节回收站 */
+  listTrash(): Promise<TrashChapter[]>
+  restoreTrash(trashId: string): Promise<boolean>
+  emptyTrash(): Promise<boolean>
   persist(): Promise<void>
 }
 
@@ -481,6 +497,7 @@ export const useStore = create<State>()((set, get) => ({
   revisionProgress: null,
   revisionError: null,
   lintFindings: [],
+  dismissedLint: [],
   lintRunning: false,
   lintError: null,
   lintReviewing: null,
@@ -1625,9 +1642,69 @@ export const useStore = create<State>()((set, get) => ({
     set({ lintRunning: true, lintError: null })
     try {
       const findings = await window.api.lintBook(s.story.id)
-      set({ lintFindings: findings, lintRunning: false })
+      set({ lintFindings: findings, lintRunning: false, dismissedLint: [] })
     } catch (e) {
       set({ lintRunning: false, lintError: String(e) })
+    }
+  },
+
+  /** v4.2：忽略一条 lint 可疑项（仅本会话；重新扫描后恢复） */
+  dismissLintFinding(key) {
+    const cur = get().dismissedLint
+    if (!cur.includes(key)) set({ dismissedLint: [...cur, key] })
+  },
+
+  /** v4.2：审计问题状态流转；后端返回同步后的整本书 */
+  async setAuditIssueStatus(issueId, status) {
+    const s = get()
+    if (!s.story) return
+    try {
+      const story = await window.api.setAuditIssueStatus(s.story.id, issueId, status)
+      set({ story, auditError: null })
+    } catch (e) {
+      set({ auditError: String(e) })
+    }
+  },
+
+  /** v4.2：把审计/lint 命中的章节转成一个待确认的改稿计划 */
+  async createRevisionFromChapters(chapterIds, instruction, notes) {
+    const s = get()
+    if (!s.story) return null
+    const chapters = s.story.volumes.flatMap((v) => v.chapters)
+    const items = Array.from(new Set(chapterIds)).flatMap((chapterId) => {
+      const idx = chapters.findIndex((c) => c.id === chapterId)
+      if (idx < 0) return []
+      return [
+        {
+          chapterId,
+          chapterIdx: idx + 1,
+          title: chapters[idx].title,
+          impact: 'high' as const,
+          notes: notes[chapterId] ?? '',
+          state: 'planned' as const
+        }
+      ]
+    })
+    if (items.length === 0) return null
+    const plan: RevisionPlan = {
+      id: '',
+      createdAt: new Date().toISOString(),
+      instruction,
+      status: 'planned',
+      snapshotTaken: false,
+      items
+    }
+    try {
+      const saved = await window.api.saveRevision(s.story.id, plan)
+      set({
+        revisionPlans: [saved, ...s.revisionPlans],
+        activeRevisionId: saved.id,
+        revisionError: null
+      })
+      return saved.id
+    } catch (e) {
+      set({ revisionError: String(e) })
+      return null
     }
   },
 
@@ -2036,6 +2113,7 @@ export const useStore = create<State>()((set, get) => ({
       revisionProgress: null,
       revisionError: null,
       lintFindings: [],
+      dismissedLint: [],
       lintRunning: false,
       lintError: null,
       lintReviewing: null,
@@ -2111,7 +2189,7 @@ export const useStore = create<State>()((set, get) => ({
   async removeChapter(id) {
     const { story, chapterId } = get()
     if (!story) return
-    if (!window.confirm('确定删除这一章吗？正文将一并删除。')) return
+    if (!window.confirm('确定删除这一章吗？正文会进入回收站，可稍后从目录栏恢复。')) return
     // v2.9.8：先停流式生成、flush 大纲防抖、落盘脏缓冲——否则 pending 快照的 volumes 仍含被删章，
     // 下次 flush 会把它"复活"；当前章若有未保存改动也应先落盘再删
     if (get().aiRunning) get().stopAi()
@@ -2132,6 +2210,45 @@ export const useStore = create<State>()((set, get) => ({
       })
     } else {
       set({ story: next })
+    }
+    // v4.2：删章后改稿条目的章节序号由后端按 id 重算，这里重新拉取计划
+    void get().loadRevisions().catch(() => {})
+  },
+
+  /** v4.2：回收站列表 */
+  async listTrash() {
+    const s = get()
+    if (!s.story) return []
+    try {
+      return await window.api.listTrashChapters(s.story.id)
+    } catch {
+      return []
+    }
+  },
+
+  /** v4.2：恢复回收站章节（放回原卷原位置） */
+  async restoreTrash(trashId) {
+    const s = get()
+    if (!s.story) return false
+    try {
+      const story = await window.api.restoreTrashChapter(s.story.id, trashId)
+      set({ story })
+      void get().loadRevisions().catch(() => {})
+      return true
+    } catch {
+      return false
+    }
+  },
+
+  /** v4.2：清空回收站（不可撤销） */
+  async emptyTrash() {
+    const s = get()
+    if (!s.story) return false
+    try {
+      await window.api.emptyTrash(s.story.id)
+      return true
+    } catch {
+      return false
     }
   },
 

@@ -104,20 +104,46 @@ function LintPanel() {
   const lintReviews = useStore((s) => s.lintReviews)
   const lintBook = useStore((s) => s.lintBook)
   const lintAiReview = useStore((s) => s.lintAiReview)
+  const dismissedLint = useStore((s) => s.dismissedLint)
+  const dismissLintFinding = useStore((s) => s.dismissLintFinding)
+  const createRevisionFromChapters = useStore((s) => s.createRevisionFromChapters)
+  const selectChapter = useStore((s) => s.selectChapter)
+  const setView = useStore((s) => s.setView)
 
-  const chapterCount = story?.volumes.flatMap((v) => v.chapters).length ?? 0
+  const chapters = story?.volumes.flatMap((v) => v.chapters) ?? []
+  const chapterCount = chapters.length
   const hasKey = !!config?.apiKey
+  const visibleFindings = useMemo(
+    () => lintFindings.filter((f) => !dismissedLint.includes(lintKey(f))),
+    [lintFindings, dismissedLint]
+  )
 
   // 按规则分组（保持出现顺序）
   const groups = useMemo(() => {
     const map = new Map<string, LintFinding[]>()
-    for (const f of lintFindings) {
+    for (const f of visibleFindings) {
       const list = map.get(f.rule) ?? []
       list.push(f)
       map.set(f.rule, list)
     }
     return [...map.entries()]
-  }, [lintFindings])
+  }, [visibleFindings])
+
+  const jumpTo = (f: LintFinding) => {
+    const ch = chapters[f.chapterIdx - 1]
+    if (!ch) return
+    void selectChapter(ch.id)
+    setView('write')
+  }
+
+  const toRevision = async (f: LintFinding) => {
+    const ch = chapters[f.chapterIdx - 1]
+    if (!ch) return
+    const review = lintReviews[lintKey(f)]
+    const note = [f.evidence.join('；'), review?.suggestion].filter(Boolean).join('；')
+    const id = await createRevisionFromChapters([ch.id], `处理 lint 可疑项（${f.rule}）`, { [ch.id]: note })
+    if (id) setView('revision')
+  }
 
   return (
     <>
@@ -151,10 +177,12 @@ function LintPanel() {
         )}
       </div>
 
-      {lintFindings.length > 0 ? (
+      {visibleFindings.length > 0 ? (
         <div className="animate-rise space-y-5" style={{ animationDelay: '0.08s' }}>
           <p className="text-xs text-[var(--dim)]">
-            共 {lintFindings.length} 个可疑项，按规则分组（置信度从高到低）。点「AI 复核」由模型结合上下文判断真伪。
+            共 {visibleFindings.length} 个可疑项
+            {visibleFindings.length < lintFindings.length ? `（本会话已忽略 ${lintFindings.length - visibleFindings.length} 个）` : ''}
+            ，按规则分组（置信度从高到低）。点「AI 复核」由模型结合上下文判断真伪，或直接定位/加入改稿。
           </p>
           {groups.map(([rule, findings]) => {
             const meta = lintRuleOf(rule)
@@ -175,9 +203,14 @@ function LintPanel() {
                     return (
                       <div key={key} className="rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-4">
                         <div className="mb-2 flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--accent)]">
+                          <button
+                            onClick={() => jumpTo(f)}
+                            disabled={!chapters[f.chapterIdx - 1]}
+                            title={chapters[f.chapterIdx - 1] ? '跳到该章正文' : '对应章节已不存在'}
+                            className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
+                          >
                             第{f.chapterIdx}章
-                          </span>
+                          </button>
                           {f.character && (
                             <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] text-[var(--text)]">
                               {f.character}
@@ -222,6 +255,28 @@ function LintPanel() {
                             )}
                           </div>
                         )}
+                        <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                          <button
+                            onClick={() => jumpTo(f)}
+                            disabled={!chapters[f.chapterIdx - 1]}
+                            className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+                          >
+                            定位
+                          </button>
+                          <button
+                            onClick={() => void toRevision(f)}
+                            disabled={!chapters[f.chapterIdx - 1]}
+                            className="rounded-md border border-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
+                          >
+                            加入改稿
+                          </button>
+                          <button
+                            onClick={() => dismissLintFinding(key)}
+                            className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--dim)] transition-colors hover:border-red-400 hover:text-red-400"
+                          >
+                            忽略
+                          </button>
+                        </div>
                       </div>
                     )
                   })}
@@ -256,11 +311,46 @@ function AiAuditPanel() {
   const auditError = useStore((s) => s.auditError)
   const runAudit = useStore((s) => s.runAudit)
   const abortAudit = useStore((s) => s.abortAudit)
+  const setAuditIssueStatus = useStore((s) => s.setAuditIssueStatus)
+  const createRevisionFromChapters = useStore((s) => s.createRevisionFromChapters)
+  const selectChapter = useStore((s) => s.selectChapter)
+  const setView = useStore((s) => s.setView)
   const [scope, setScope] = useState<'whole' | 'volume'>('whole')
   const [volumeIdx, setVolumeIdx] = useState(0)
+  const [showHandled, setShowHandled] = useState(false)
 
   const report = story?.audit ?? null
-  const groups = useMemo(() => groupByType(report?.issues ?? []), [report])
+  const chapters = story?.volumes.flatMap((v) => v.chapters) ?? []
+  const allIssues = report?.issues ?? []
+  const pendingCount = allIssues.filter((i) => (i.status ?? 'pending') === 'pending').length
+  const visibleIssues = showHandled
+    ? allIssues
+    : allIssues.filter((i) => (i.status ?? 'pending') === 'pending')
+  const groups = useMemo(() => groupByType(visibleIssues), [visibleIssues])
+
+  /** 问题涉及的现存章节 id（优先权威字段 chapterIds，旧报告回落到序号） */
+  const issueChapterIds = (issue: { chapterIds?: string[]; chapterRefs: number[] }) => {
+    const ids = issue.chapterIds?.length
+      ? issue.chapterIds
+      : issue.chapterRefs.map((r) => chapters[r - 1]?.id).filter((id): id is string => !!id)
+    return Array.from(new Set(ids)).filter((id) => chapters.some((c) => c.id === id))
+  }
+
+  const jumpToIssue = (issue: { chapterIds?: string[]; chapterRefs: number[] }) => {
+    const id = issueChapterIds(issue)[0]
+    if (!id) return
+    void selectChapter(id)
+    setView('write')
+  }
+
+  const issueToRevision = async (issue: { chapterIds?: string[]; chapterRefs: number[]; description: string; suggestion: string }) => {
+    const ids = issueChapterIds(issue)
+    if (ids.length === 0) return
+    const note = [issue.description, issue.suggestion].filter(Boolean).join('；')
+    const notes = Object.fromEntries(ids.map((id) => [id, note]))
+    const planId = await createRevisionFromChapters(ids, `审计问题：${issue.description.slice(0, 60)}`, notes)
+    if (planId) setView('revision')
+  }
 
   if (!story) return null
 
@@ -305,8 +395,16 @@ function AiAuditPanel() {
             )}
             {report && (
               <span className="text-xs text-[var(--dim)]">
-                上次审计：{fmtTime(report.runAt)}（{report.scope === 'volume' ? '单卷' : '全书'}，{totalIssues} 个问题）
+                上次审计：{fmtTime(report.runAt)}（{report.scope === 'volume' ? '单卷' : '全书'}，{totalIssues} 个问题，{pendingCount} 个待处理）
               </span>
+            )}
+            {report && totalIssues > 0 && (
+              <button
+                onClick={() => setShowHandled((v) => !v)}
+                className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+              >
+                {showHandled ? '只看未处理' : `显示已处理（${totalIssues - pendingCount}）`}
+              </button>
             )}
           </div>
           <div className="flex items-center gap-2">
@@ -372,37 +470,106 @@ function AiAuditPanel() {
                   </span>
                 </h3>
                 <div className="space-y-3">
-                  {issues.map((issue, i) => (
-                    <div key={i} className="rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-4">
-                      <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                        {issue.chapterRefs.length > 0 ? (
-                          issue.chapterRefs.map((r) => (
-                            <span
-                              key={r}
-                              className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--accent)]"
-                            >
-                              第{r}章
+                  {issues.map((issue, i) => {
+                    const status = issue.status ?? 'pending'
+                    const ids = issueChapterIds(issue)
+                    return (
+                      <div key={issue.id ?? i} className="rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-4">
+                        <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                          {issue.chapterRefs.length > 0 ? (
+                            issue.chapterRefs.map((r, idx) => {
+                              const id = issue.chapterIds?.[idx] ?? chapters[r - 1]?.id
+                              return (
+                                <button
+                                  key={r}
+                                  onClick={() => {
+                                    if (!id) return
+                                    void selectChapter(id)
+                                    setView('write')
+                                  }}
+                                  disabled={!id || !chapters.some((c) => c.id === id)}
+                                  className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-medium tabular-nums text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
+                                >
+                                  第{r}章
+                                </button>
+                              )
+                            })
+                          ) : (
+                            <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] text-[var(--dim)]">
+                              全局
                             </span>
-                          ))
-                        ) : (
-                          <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] text-[var(--dim)]">
-                            全局
-                          </span>
+                          )}
+                          {status !== 'pending' && (
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                status === 'resolved' ? 'bg-emerald-400/15 text-emerald-500' : 'bg-[var(--panel)] text-[var(--dim)]'
+                              }`}
+                            >
+                              {status === 'resolved' ? '已解决' : '已忽略'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-sm leading-relaxed">{issue.description}</p>
+                        {issue.suggestion && (
+                          <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
+                            <span className="font-semibold text-[var(--accent)]">建议：</span>
+                            {issue.suggestion}
+                          </p>
                         )}
+                        <div className="mt-2 flex flex-wrap justify-end gap-1.5">
+                          <button
+                            onClick={() => jumpToIssue(issue)}
+                            disabled={ids.length === 0}
+                            className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+                          >
+                            定位
+                          </button>
+                          <button
+                            onClick={() => void issueToRevision(issue)}
+                            disabled={ids.length === 0}
+                            className="rounded-md border border-[var(--accent)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
+                          >
+                            加入改稿
+                          </button>
+                          {status === 'pending' ? (
+                            <>
+                              <button
+                                onClick={() => issue.id && void setAuditIssueStatus(issue.id, 'ignored')}
+                                disabled={!issue.id}
+                                className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--dim)] transition-colors hover:border-amber-400 hover:text-amber-500 disabled:opacity-40"
+                              >
+                                忽略
+                              </button>
+                              <button
+                                onClick={() => issue.id && void setAuditIssueStatus(issue.id, 'resolved')}
+                                disabled={!issue.id}
+                                className="rounded-md border border-emerald-400/60 px-2.5 py-1 text-[11px] text-emerald-500 transition-colors hover:bg-emerald-400/10 disabled:opacity-40"
+                              >
+                                标记已解决
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              onClick={() => issue.id && void setAuditIssueStatus(issue.id, 'pending')}
+                              disabled={!issue.id}
+                              className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+                            >
+                              重新打开
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <p className="text-sm leading-relaxed">{issue.description}</p>
-                      {issue.suggestion && (
-                        <p className="mt-1.5 text-xs leading-relaxed text-[var(--dim)]">
-                          <span className="font-semibold text-[var(--accent)]">建议：</span>
-                          {issue.suggestion}
-                        </p>
-                      )}
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </section>
             )
           })}
+          {visibleIssues.length === 0 && (
+            <div className="rounded-2xl border border-dashed border-[var(--border)] p-8 text-center text-sm text-[var(--dim)]">
+              没有待处理问题——已处理的条目可点上方「显示已处理」查看。
+            </div>
+          )}
         </div>
       )}
 
