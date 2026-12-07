@@ -50,7 +50,7 @@ function KbModal({ initial, isNew, onClose }: { initial: KnowledgeItem; isNew: b
       aria-label={item.id ? '编辑知识条目' : '新建知识条目'}
     >
       <div
-        className="animate-scale max-h-[85vh] w-[640px] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-2xl"
+        className="animate-scale max-h-[85vh] w-[calc(100vw-2rem)] max-w-[640px] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 shadow-2xl md:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-5 flex items-center justify-between">
@@ -257,9 +257,9 @@ export default function KnowledgeView() {
                 </div>
               )}
               <p className="mt-3 line-clamp-3 text-xs leading-relaxed text-[var(--dim)]">{k.content}</p>
-              <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-2.5">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
                 <span className="text-[10px] text-[var(--dim)]">{k.content.length} 字</span>
-                <div className="flex gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                <div className="flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100">
                   <button
                     onClick={(e) => {
                       e.stopPropagation()

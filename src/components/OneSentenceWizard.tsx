@@ -219,7 +219,7 @@ export default function OneSentenceWizard({ onClose }: { onClose: () => void }) 
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-6 backdrop-blur-sm" onClick={close}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="animate-scale flex max-h-[86vh] w-[660px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--panel)] shadow-[var(--shadow)]"
+        className="animate-scale flex max-h-[86vh] w-[calc(100vw-2rem)] max-w-[660px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--panel)] shadow-[var(--shadow)]"
       >
         {/* 头部 + 状态机 */}
         <div className="shrink-0 border-b border-[var(--border)] px-6 py-4">

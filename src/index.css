@@ -64,6 +64,12 @@ body,
   height: 100%;
 }
 
+html {
+  /* 固定 1:1 缩放：误触双指缩放会导致文字变大、页面需要左右滑动 */
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  overflow-x: hidden;
+}
 body {
   margin: 0;
   background: var(--bg);
@@ -74,6 +80,9 @@ body {
     'Segoe UI',
     'Microsoft YaHei',
     sans-serif;
+  /* 防止个别超宽内容把整页拖成可横向平移 */
+  overflow-x: hidden;
+  overscroll-behavior-x: none;
 }
 
 /* 主题切换全局平滑过渡（仅颜色类属性，不影响位移动效） */
@@ -154,6 +163,17 @@ body {
     transform: none;
   }
 }
+/* v4.4.1：切换页面时轻微上浮淡入，避免生硬跳变 */
+@keyframes view-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 
 .animate-rise {
   animation: rise 0.55s cubic-bezier(0.16, 1, 0.3, 1) both;
@@ -166,6 +186,14 @@ body {
 }
 .animate-slide-right {
   animation: slide-right 0.35s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+.animate-view {
+  animation: view-in 0.34s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-view {
+    animation: none;
+  }
 }
 
 /* ---------- 常驻装饰动效 ---------- */
@@ -419,5 +447,19 @@ body {
   /* Android 边到边显示时，内容不能被状态栏压住；没有 safe-area 支持时兜底 24px */
   .mobile-safe-top {
     padding-top: max(env(safe-area-inset-top), 24px);
+  }
+
+  /* 手机端隐藏滚动条：避免底部出现一条不同色调的横向滚动条挡住观感 */
+  ::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+  }
+
+  html,
+  body,
+  #root {
+    max-width: 100vw;
+    overflow-x: hidden;
   }
 }

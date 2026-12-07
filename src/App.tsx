@@ -118,8 +118,40 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    void useStore.getState().refreshBooks()
-    void useStore.getState().loadConfig()
+    const boot = async () => {
+      try {
+        await useStore.getState().refreshBooks()
+      } catch {
+        /* 书架加载失败时不自动开书 */
+      }
+      void useStore.getState().loadConfig()
+      // v4.4.1：启动时自动恢复上次打开的书与章节；书已被删除或损坏则回书架
+      let lastBook: string | null = null
+      let lastChapter: string | null = null
+      try {
+        lastBook = localStorage.getItem('nw-last-book')
+        lastChapter = localStorage.getItem('nw-last-chapter')
+      } catch {
+        /* localStorage 不可用 */
+      }
+      if (!lastBook) return
+      const exists = useStore.getState().books.some((b) => b.id === lastBook)
+      if (!exists) {
+        try {
+          localStorage.removeItem('nw-last-book')
+          localStorage.removeItem('nw-last-chapter')
+        } catch {
+          /* 忽略 */
+        }
+        return
+      }
+      try {
+        await useStore.getState().openBook(lastBook, lastChapter ?? undefined)
+      } catch {
+        useStore.getState().showToast('上次的书稿自动打开失败，请从书架重新打开')
+      }
+    }
+    void boot()
     // v2.10：预算总览（导航小点/统计页用）；启动 5s 后后端可能 emit 同步盘提示 / 自动归档结果
     void useStore.getState().loadBudget()
     const offSync = window.api.onEvent<string>('app://sync-hint', (dir) => {
@@ -237,20 +269,21 @@ export default function App() {
     }
   }
 
+  // 以下订阅放在沉浸模式提前 return 之前，避免 hooks 数量不一致导致白屏
   // 沉浸模式：只留编辑区（顶栏由 Workspace 自己渲染退出按钮）
+  const syncHint = useStore((s) => s.syncHint)
+  const autoArchiveMsg = useStore((s) => s.autoArchiveMsg)
+  const toast = useStore((s) => s.toast)
+  const dismissSyncHint = useStore((s) => s.dismissSyncHint)
+
   if (focusMode && view === 'write')
     return (
-      <div className="mobile-safe-top h-screen">
+      <div className="mobile-safe-top h-screen overflow-hidden">
         <Workspace />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
       </div>
     )
 
-  // v2.10：同步盘一次性提示 / 自动归档结果（顶部横幅，不参与视图切换）
-  const syncHint = useStore((s) => s.syncHint)
-  const autoArchiveMsg = useStore((s) => s.autoArchiveMsg)
-  const toast = useStore((s) => s.toast)
-  const dismissSyncHint = useStore((s) => s.dismissSyncHint)
 
   return (
     <div className="mobile-safe-top bg-ambient flex h-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]">
@@ -274,7 +307,7 @@ export default function App() {
             </button>
           </div>
         )}
-        <div key={view} className="animate-fade min-h-0 flex-1 overflow-y-auto pb-20 md:pb-0">
+        <div key={view} className="animate-view min-h-0 flex-1 overflow-x-hidden overflow-y-auto pb-20 md:pb-0">
           {renderView()}
         </div>
       </div>

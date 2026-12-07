@@ -270,7 +270,7 @@ export default function WorldView() {
         </div>
       )}
 
-      <div className="grid grid-cols-[280px_1fr] gap-6 pb-16">
+      <div className="grid grid-cols-1 gap-4 pb-16 md:grid-cols-[280px_1fr] md:gap-6">
         {/* 左：库列表 + 新建 */}
         <div className="flex flex-col gap-3">
           {worlds.map((w) => (
@@ -330,20 +330,20 @@ export default function WorldView() {
         {/* 右：库详情 */}
         <div>
           {!selected ? (
-            <div className="flex h-64 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border)] text-sm text-[var(--dim)]">
+            <div className="flex h-40 flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-[var(--border)] px-4 text-center text-sm text-[var(--dim)] md:h-64">
               <Icon name="web" size={28} />
-              左侧选择一个共享库，或新建一个
+              选择上方一个共享库，或新建一个
             </div>
           ) : (
             <div className="flex flex-col gap-4">
-              <div className="flex items-center justify-between rounded-2xl border border-[var(--border)] bg-[var(--panel)] px-5 py-4">
-                <div>
-                  <h3 className="text-base font-bold">{selected.meta.name}</h3>
+              <div className="flex flex-col gap-3 rounded-2xl border border-[var(--border)] bg-[var(--panel)] px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                <div className="min-w-0">
+                  <h3 className="truncate text-base font-bold">{selected.meta.name}</h3>
                   <p className="mt-0.5 text-xs text-[var(--dim)]">
                     {selected.entries.length} 条 · 更新于 {new Date(selected.meta.updatedAt).toLocaleString()}
                   </p>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {story &&
                     (mounted ? (
                       <>
@@ -394,7 +394,7 @@ export default function WorldView() {
                 const derived = derivedIds.has(e.id)
                 return (
                   <div key={e.id} className="rounded-2xl border border-[var(--border)] bg-[var(--panel)] px-5 py-4">
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="rounded-lg bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] text-[var(--accent)]">
@@ -422,7 +422,7 @@ export default function WorldView() {
                         )}
                         {e.notes && <div className="mt-1 text-xs text-[var(--dim)]">备注：{e.notes}</div>}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                         {story && mounted && (
                           <>
                             <button
@@ -469,7 +469,7 @@ export default function WorldView() {
               {draft ? (
                 <div className="rounded-2xl border border-[var(--accent)] bg-[var(--panel)] p-5">
                   <h4 className="text-sm font-bold">{draft.id ? '编辑条目' : '新建条目'}</h4>
-                  <div className="mt-3 grid grid-cols-2 gap-3">
+                  <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <select
                       value={draft.type}
                       onChange={(ev) => setDraft({ ...draft, type: ev.target.value as WorldEntryType })}
@@ -491,14 +491,14 @@ export default function WorldView() {
                       value={aliasText}
                       onChange={(ev) => setAliasText(ev.target.value)}
                       placeholder="别称（顿号/逗号分隔）"
-                      className="col-span-2 h-9 rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 text-sm outline-none focus:border-[var(--accent)]"
+                      className="col-span-1 h-9 rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 text-sm outline-none focus:border-[var(--accent)] sm:col-span-2"
                     />
                     <textarea
                       value={draft.notes ?? ''}
                       onChange={(ev) => setDraft({ ...draft, notes: ev.target.value })}
                       placeholder="备注（可空）"
                       rows={3}
-                      className="col-span-2 rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-3 text-sm outline-none focus:border-[var(--accent)]"
+                      className="col-span-1 rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-3 text-sm outline-none focus:border-[var(--accent)] sm:col-span-2"
                     />
                   </div>
                   <div className="mt-3 flex justify-end gap-2">

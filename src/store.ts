@@ -455,7 +455,8 @@ interface State {
   genState: GenState
   refreshBooks(): Promise<void>
   createBook(title: string): Promise<void>
-  openBook(id: string): Promise<void>
+  /** v4.4.1：chapterId 可选，用于启动时恢复上次所在章节 */
+  openBook(id: string, chapterId?: string): Promise<void>
   closeBook(options?: { skipAutoSync?: boolean }): Promise<void>
   /** 直接替换当前打开的 story（v2.6：WorldView 挂载/卸载/排除后由命令返回最新 story 写回） */
   setStory(story: Story | null): void
@@ -576,8 +577,8 @@ const loadAutoRunPlan = (): boolean => localStorage.getItem('nw-auto-run-plan') 
 /** v4.3：体检/质检创建的改稿计划固定指令（完成时据此回收审计问题、刷新 lint） */
 export const QUALITY_REVISION_INSTRUCTION = '修复自动质检发现的问题'
 
-/** v4.3：导航模式（默认普通模式，面向不想面对复杂功能列表的用户） */
-const loadUiMode = (): 'simple' | 'pro' => (localStorage.getItem('nw-ui-mode') === 'pro' ? 'pro' : 'simple')
+/** v4.4.3：取消普通/专业模式切换，统一使用专业模式（旧本地设置不再生效） */
+const loadUiMode = (): 'simple' | 'pro' => 'pro'
 
 export const useStore = create<State>()((set, get) => ({
   theme: loadTheme(),
@@ -2494,7 +2495,7 @@ export const useStore = create<State>()((set, get) => ({
     await get().refreshBooks()
   },
 
-  async openBook(id) {
+  async openBook(id, chapterId) {
     // v2.9.3：切书前中止全部后台任务（改稿/审计/分析/流水线/流式生成），
     // 否则旧任务跑完会把旧书结果写回当前 store
     abortAllBackground()
@@ -2506,7 +2507,9 @@ export const useStore = create<State>()((set, get) => ({
       /* 落盘失败继续开书，编辑器会载入磁盘上的正文 */
     }
     const story = await window.api.loadBook(id)
-    const first = story.volumes[0]?.chapters[0]
+    // v4.4.1：优先恢复上次所在章节；章节已被删除时回退到第一章
+    const allChapters = story.volumes.flatMap((v) => v.chapters)
+    const first = (chapterId ? allChapters.find((c) => c.id === chapterId) : undefined) ?? story.volumes[0]?.chapters[0]
     const content = first ? await window.api.loadChapter(id, first.id) : ''
     // v4.3：上次没写完的书，打开时恢复「继续生成」入口（一件成书可跨重启续跑）
     const pendingCount = pendingOutlineItems(story).length
@@ -2544,6 +2547,13 @@ export const useStore = create<State>()((set, get) => ({
     void get().loadStylecards()
     void get().loadDailyGoal()
     void get().loadRevisions()
+    // v4.4.1：记住上次打开的书与章节，下次启动自动恢复
+    try {
+      localStorage.setItem('nw-last-book', id)
+      if (first?.id) localStorage.setItem('nw-last-chapter', first.id)
+    } catch {
+      /* localStorage 不可用时忽略 */
+    }
   },
 
   /** v2.6：WorldView 挂载/卸载/排除单条后由命令返回最新 story，直接写回 */
@@ -2604,6 +2614,13 @@ export const useStore = create<State>()((set, get) => ({
       aiPreview: null,
       aiBuffer: ''
     })
+    // v4.4.1：用户主动合书，清掉自动恢复记录（下次启动回书架）
+    try {
+      localStorage.removeItem('nw-last-book')
+      localStorage.removeItem('nw-last-chapter')
+    } catch {
+      /* 忽略 */
+    }
     await get().refreshBooks()
     // v4.4：关书后自动同步（开启 WebDAV 自动同步时）。延迟 2 秒，
     // 给「关书后立刻打开另一本」留出取消窗口；任何书籍/AI 任务开始都会跳过。
@@ -2655,6 +2672,13 @@ export const useStore = create<State>()((set, get) => ({
       // v4.3：待确认的改写候选属于上一章，切章即丢弃
       aiPreview: null
     })
+    // v4.4.1：记住当前章节，下次启动恢复到这一章
+    try {
+      localStorage.setItem('nw-last-book', story.id)
+      localStorage.setItem('nw-last-chapter', id)
+    } catch {
+      /* 忽略 */
+    }
   },
 
   setContent(text) {

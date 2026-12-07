@@ -330,6 +330,7 @@ pub fn run() {
     #[cfg(not(debug_assertions))]
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(state::AppState::new())
         .invoke_handler(app_handlers!())
         .setup(setup_app)
@@ -342,6 +343,7 @@ pub fn run() {
 fn main_with_perf() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .manage(state::AppState::new())
         .invoke_handler(app_handlers!(perf::generate_perf_book, perf::measure_perf_ops))
         .setup(setup_app)

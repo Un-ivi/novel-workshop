@@ -61,7 +61,7 @@ export default function StoryMapView() {
 
   if (!story || !timeline) {
     return (
-      <div className="mx-auto max-w-5xl px-8 py-10">
+      <div className="mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-10">
         <ViewHeader title="故事地图" desc="把整本书的时间线与人物关系摊在一张图上" />
         <div className="rounded-2xl border border-dashed border-[var(--border)] p-12 text-center text-sm text-[var(--dim)]">
           还没有打开的作品，先去书架挑一本吧
@@ -105,7 +105,7 @@ export default function StoryMapView() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-8 py-10">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-8 md:py-10">
       <ViewHeader
         title="故事地图"
         desc={`《${story.title}》· ${timeline.totalChapters} 章 / ${timeline.totalWords.toLocaleString()} 字 · 时间线与人物关系一览`}
@@ -224,7 +224,7 @@ export default function StoryMapView() {
                 还没有人物。先到「人物状态」维护人物表，关系图会自动挂上。
               </div>
             ) : (
-              <svg viewBox="0 0 720 460" className="h-auto w-full" role="img" aria-label="人物关系图">
+              <svg viewBox="0 0 720 460" className="hidden h-auto w-full md:block" role="img" aria-label="人物关系图">
                 {graph.edges.map((edge) => {
                   const a = nodeMap.get(edge.from)
                   const b = nodeMap.get(edge.to)
@@ -269,11 +269,46 @@ export default function StoryMapView() {
                 ))}
               </svg>
             )}
+
+            {/* 手机端：SVG 缩得太小看不懂，改为人物 + 关系文字列表 */}
+            <div className="space-y-3 p-4 md:hidden">
+              <div className="flex flex-wrap gap-1.5">
+                {graph.nodes.map((node) => (
+                  <span
+                    key={node.name}
+                    className="rounded-full bg-[var(--accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--accent)]"
+                  >
+                    {node.name}
+                  </span>
+                ))}
+              </div>
+              {characterRelations.length === 0 ? (
+                <p className="text-xs leading-relaxed text-[var(--dim)]">
+                  还没有人物关系。先在下方「新增关系」里把两个人物连起来，这里会显示成关系列表。
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {characterRelations.map((r) => (
+                    <div
+                      key={r.id}
+                      className="flex items-center gap-2 rounded-lg border border-[var(--border)] px-2.5 py-2 text-xs"
+                    >
+                      <span className="shrink-0 font-medium">{r.from}</span>
+                      <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
+                        {r.kind}
+                      </span>
+                      <span className="shrink-0 font-medium">{r.to}</span>
+                      {r.note && <span className="ml-auto min-w-0 truncate text-[10px] text-[var(--dim)]">{r.note}</span>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           <div className="rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4">
             <h3 className="mb-3 text-sm font-semibold">{draft.id ? '编辑关系' : '新增关系'}</h3>
-            <div className="grid grid-cols-[1fr_auto_1fr_1fr_1.6fr_auto] items-center gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-[1fr_auto_1fr_1fr_1.6fr_auto] lg:items-center">
               <input
                 list="storymap-names"
                 value={draft.from}
@@ -281,7 +316,7 @@ export default function StoryMapView() {
                 placeholder="起点人物"
                 className={inputCls}
               />
-              <span className="text-xs text-[var(--dim)]">→</span>
+              <span className="hidden text-xs text-[var(--dim)] lg:block">→</span>
               <input
                 list="storymap-names"
                 value={draft.to}
@@ -306,7 +341,7 @@ export default function StoryMapView() {
                 placeholder="备注（可选）"
                 className={inputCls}
               />
-              <div className="flex gap-1">
+              <div className="flex gap-1 sm:col-span-2 lg:col-span-1">
                 <button
                   onClick={() => void commit()}
                   className="btn-grad rounded-lg px-3 py-2 text-xs font-semibold text-white"
@@ -344,7 +379,7 @@ export default function StoryMapView() {
               characterRelations.map((relation) => (
                 <div
                   key={relation.id}
-                  className="flex items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-sm"
+                  className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-sm"
                 >
                   <span className="shrink-0 font-medium">{relation.from}</span>
                   <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">

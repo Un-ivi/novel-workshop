@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "小说工坊默认窗口能力",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-destroy", "dialog:default"]
+  "permissions": ["core:default", "core:window:allow-destroy", "dialog:default", "clipboard-manager:default"]
 }

@@ -350,7 +350,7 @@ export default function Home() {
           onClick={() => setCreating(false)}
         >
           <div
-            className="animate-scale w-[440px] rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-7 shadow-[var(--shadow)]"
+            className="animate-scale w-[calc(100vw-2rem)] max-w-[440px] rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5 shadow-[var(--shadow)] md:p-7"
             onClick={(e) => e.stopPropagation()}
           >
             {modalMode === 'pick' ? (
@@ -462,7 +462,7 @@ export default function Home() {
           aria-label="导入旧稿"
         >
           <div
-            className="animate-scale flex max-h-[80vh] w-[560px] flex-col rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-[var(--shadow)]"
+            className="animate-scale flex max-h-[80vh] w-[calc(100vw-2rem)] max-w-[560px] flex-col rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 shadow-[var(--shadow)] md:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-bold">导入旧稿</h3>
@@ -528,7 +528,7 @@ export default function Home() {
           aria-label="灵感草稿"
         >
           <div
-            className="animate-scale flex max-h-[70vh] w-[480px] flex-col rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-[var(--shadow)]"
+            className="animate-scale flex max-h-[70vh] w-[calc(100vw-2rem)] max-w-[480px] flex-col rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 shadow-[var(--shadow)] md:p-6"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-bold">灵感草稿</h3>

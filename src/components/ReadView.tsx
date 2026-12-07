@@ -42,6 +42,8 @@ export default function ReadView() {
   const [activeId, setActiveId] = useState<string | null>(null)
   const [content, setContent] = useState('')
   const [loading, setLoading] = useState(false)
+  /* v4.4.1：手机端目录抽屉（窄屏下侧栏会把正文挤成一列字） */
+  const [tocOpen, setTocOpen] = useState(false)
   /* v4.3：范围 / 平台化导出弹窗 */
   const [exportOpen, setExportOpen] = useState(false)
   const [format, setFormat] = useState<'txt' | 'md' | 'epub'>('txt')
@@ -130,6 +132,62 @@ export default function ReadView() {
 
   const active = flat.find((c) => c.id === activeId) ?? null
 
+  /** 选中章节后自动收起手机端目录抽屉 */
+  const selectChapter = (id: string) => {
+    setActiveId(id)
+    setTocOpen(false)
+  }
+
+  /** 目录内容：桌面固定在左侧，手机装进抽屉（复用同一份） */
+  const tocBody = (
+    <>
+      <div className="flex shrink-0 items-start justify-between gap-2 border-b border-[var(--border)] px-4 py-3 md:px-5 md:py-4">
+        <div className="min-w-0">
+          <p className="truncate text-sm font-bold" title={story.title}>
+            {story.title}
+          </p>
+          <p className="mt-1 text-[11px] text-[var(--dim)]">成品阅读 · 只读</p>
+        </div>
+        <button
+          onClick={() => setTocOpen(false)}
+          aria-label="关闭目录"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-sm text-[var(--dim)] transition-colors hover:bg-[var(--panel2)] hover:text-[var(--text)] md:hidden"
+        >
+          ✕
+        </button>
+      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
+        {groups.map((g) => (
+          <div key={g.id} className="mb-3">
+            <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--dim)]">{g.title}</p>
+            {g.chapters.map((c) => {
+              const selected = c.id === activeId
+              return (
+                <button
+                  key={c.id}
+                  onClick={() => selectChapter(c.id)}
+                  className={`mb-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    selected
+                      ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
+                      : 'text-[var(--text)] hover:bg-[var(--panel2)]'
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    {c.order}. {c.title}
+                  </span>
+                  <span className="shrink-0 text-[10px] text-[var(--dim)]">
+                    {c.wordCount > 0 ? `${(c.wordCount / 1000).toFixed(1)}k` : '空'}
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        ))}
+        {flat.length === 0 && <p className="px-3 py-6 text-xs text-[var(--dim)]">这本书还没有章节。</p>}
+      </div>
+    </>
+  )
+
   /** 打开导出弹窗：默认全书范围 */
   const openExport = () => {
     setFrom(1)
@@ -158,76 +216,60 @@ export default function ReadView() {
   }
 
   return (
-    <div className="flex h-full">
-      {/* 目录 */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--panel)]">
-        <div className="border-b border-[var(--border)] px-5 py-4">
-          <p className="truncate text-sm font-bold" title={story.title}>
-            {story.title}
-          </p>
-          <p className="mt-1 text-[11px] text-[var(--dim)]">成品阅读 · 只读</p>
-        </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-          {groups.map((g) => (
-            <div key={g.id} className="mb-3">
-              <p className="px-2 pb-1 text-[11px] font-semibold text-[var(--dim)]">{g.title}</p>
-              {g.chapters.map((c) => {
-                const selected = c.id === activeId
-                return (
-                  <button
-                    key={c.id}
-                    onClick={() => setActiveId(c.id)}
-                    className={`mb-0.5 flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
-                      selected
-                        ? 'bg-[var(--accent-soft)] font-semibold text-[var(--accent)]'
-                        : 'text-[var(--text)] hover:bg-[var(--panel2)]'
-                    }`}
-                  >
-                    <span className="min-w-0 flex-1 truncate">
-                      {c.order}. {c.title}
-                    </span>
-                    <span className="shrink-0 text-[10px] text-[var(--dim)]">
-                      {c.wordCount > 0 ? `${(c.wordCount / 1000).toFixed(1)}k` : '空'}
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          ))}
-          {flat.length === 0 && <p className="px-3 py-6 text-xs text-[var(--dim)]">这本书还没有章节。</p>}
-        </div>
+    <div className="flex h-full min-w-0 overflow-hidden">
+      {/* 目录（桌面固定；手机改用抽屉，避免挤窄正文） */}
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--panel)] md:flex">
+        {tocBody}
       </aside>
+
+      {tocOpen && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <div className="absolute inset-0 bg-black/45" onClick={() => setTocOpen(false)} />
+          <aside className="animate-slide-right absolute inset-y-0 left-0 flex w-[84%] max-w-[320px] flex-col bg-[var(--panel)] shadow-2xl">
+            {tocBody}
+          </aside>
+        </div>
+      )}
 
       {/* 正文 */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-8 py-3.5">
-          <div className="min-w-0">
-            <h1 className="truncate text-lg font-bold">{active ? active.title : story.title}</h1>
-            <p className="mt-0.5 text-[11px] text-[var(--dim)]">
-              {active
-                ? `${active.volumeTitle} · 第 ${active.order} 章 · ${active.wordCount.toLocaleString()} 字`
-                : `共 ${flat.length} 章`}
-            </p>
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-3 md:gap-3 md:px-8 md:py-3.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              onClick={() => setTocOpen(true)}
+              aria-label="章节目录"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-[var(--border)] px-2 text-xs text-[var(--dim)] transition-colors hover:text-[var(--accent)] md:hidden"
+            >
+              目录
+            </button>
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-bold md:text-lg">{active ? active.title : story.title}</h1>
+              <p className="mt-0.5 truncate text-[10px] text-[var(--dim)] md:text-[11px]">
+                {active
+                  ? `${active.volumeTitle} · 第 ${active.order} 章 · ${active.wordCount.toLocaleString()} 字`
+                  : `共 ${flat.length} 章`}
+              </p>
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
             <button
               onClick={openExport}
               disabled={flat.length === 0}
-              className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+              className="rounded-lg border border-[var(--border)] px-2.5 py-1.5 text-xs text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40 md:px-3"
             >
               导出
             </button>
             <button
               onClick={() => setView('write')}
-              className="btn-grad rounded-lg px-3 py-1.5 text-xs font-semibold text-white"
+              className="btn-grad rounded-lg px-2.5 py-1.5 text-xs font-semibold text-white md:px-3"
             >
-              返回写作
+              写作
             </button>
           </div>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-3xl px-8 py-10">
+          <div className="mx-auto max-w-3xl px-4 py-6 md:px-8 md:py-10">
             {loading ? (
               <p className="text-sm text-[var(--dim)]">载入中…</p>
             ) : content.trim() ? (
@@ -263,7 +305,7 @@ export default function ReadView() {
           aria-label="导出作品"
         >
           <div
-            className="animate-scale w-[460px] rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-[var(--shadow)]"
+            className="animate-scale w-[calc(100vw-2rem)] max-w-[460px] rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-[var(--shadow)]"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 className="text-lg font-bold">导出作品</h3>

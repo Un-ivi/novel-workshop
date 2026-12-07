@@ -30,7 +30,7 @@ export default function BlueprintViewer({ bookId, bookTitle, onClose }: { bookId
   return (
     <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="animate-scale flex max-h-[85vh] w-[680px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--panel)] shadow-[var(--shadow)]"
+        className="animate-scale flex max-h-[85vh] w-[calc(100vw-2rem)] max-w-[680px] flex-col overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--panel)] shadow-[var(--shadow)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--border)] px-6 py-4">

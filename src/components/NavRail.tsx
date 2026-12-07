@@ -57,21 +57,17 @@ export default function NavRail() {
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
   const story = useStore((s) => s.story)
-  const uiMode = useStore((s) => s.uiMode)
-  const setUiMode = useStore((s) => s.setUiMode)
   const showToast = useStore((s) => s.showToast)
   // v2.10：预算预警小点（≥80% 黄 / ≥100% 红），挂在「统计」图标右上角
   const budget = useStore((s) => s.budget)
   const budgetDot = budget && budget.budget > 0 ? (budget.ratio >= 1.0 ? 'red' : budget.ratio >= 0.8 ? 'yellow' : null) : null
 
-  /** 普通模式只保留核心入口；专业模式展示全部并按组留白 */
-  const visible = uiMode === 'simple' ? NAV_ITEMS.filter((i) => i.core) : NAV_ITEMS
-  const sections =
-    uiMode === 'simple'
-      ? [{ key: 'simple' as string, items: visible }]
-      : GROUP_ORDER.map((g) => ({ key: g as string, items: visible.filter((i) => i.group === g) })).filter(
-          (s) => s.items.length > 0
-        )
+  /** v4.4.3：取消普通/专业切换，直接展示全部功能入口 */
+  const visible = NAV_ITEMS
+  const sections = GROUP_ORDER.map((g) => ({
+    key: g as string,
+    items: visible.filter((i) => i.group === g)
+  })).filter((s) => s.items.length > 0)
 
   const handleClick = (item: (typeof NAV_ITEMS)[number]) => {
     if (!story && BOOK_VIEWS.has(item.key)) {
@@ -105,11 +101,7 @@ export default function NavRail() {
         <span className="mt-1 text-[9px] leading-none tracking-wide">搜索</span>
       </button>
 
-      {/* v4.3：切换模式时整组淡入，避免列表「啪」地跳变 */}
-      <div
-        key={uiMode}
-        className="animate-fade flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto px-1 py-0.5"
-      >
+      <div className="animate-fade flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto px-1 py-0.5">
         {sections.map((section, si) => (
           <div key={section.key} className="flex w-full shrink-0 flex-col items-center gap-1.5">
             {si > 0 && <span className="my-0.5 h-px w-7 shrink-0 rounded-full bg-[var(--border)]" />}
@@ -148,19 +140,6 @@ export default function NavRail() {
           </div>
         ))}
       </div>
-
-      {/* v4.3：普通/专业模式切换——独立图标，避免和专业模式里的「设置」重复 */}
-      <button
-        onClick={() => setUiMode(uiMode === 'simple' ? 'pro' : 'simple')}
-        title={uiMode === 'simple' ? '切换到专业模式（显示全部功能）' : '切换到普通模式（只保留核心功能）'}
-        aria-label={uiMode === 'simple' ? '切换到专业模式' : '切换到普通模式'}
-        className="mb-2 mt-1 flex h-9 w-11 shrink-0 flex-col items-center justify-center rounded-xl border border-[var(--border)] text-[var(--dim)] transition-all duration-300 hover:border-[var(--accent)] hover:text-[var(--accent)]"
-      >
-        <Icon name="layers" size={16} />
-        <span className="mt-0.5 text-[9px] leading-none tracking-wide">
-          {uiMode === 'simple' ? '专业' : '普通'}
-        </span>
-      </button>
 
       <ThemeSwitcher vertical />
     </nav>

@@ -287,10 +287,10 @@ export default ThemeSwitcher
 /** 页头通用组件：标题 + 副标题 + 右侧操作区 */
 export function ViewHeader({ title, desc, children }: { title: string; desc?: string; children?: ReactNode }) {
   return (
-    <div className="animate-rise mb-7 flex flex-col items-start gap-4 md:flex-row md:items-end md:justify-between">
+    <div className="animate-rise mb-5 flex flex-col items-start gap-3 md:mb-7 md:flex-row md:items-end md:justify-between md:gap-4">
       <div className="min-w-0">
-        <h1 className="text-3xl font-bold tracking-wide">{title}</h1>
-        {desc && <p className="mt-1.5 text-sm text-[var(--dim)]">{desc}</p>}
+        <h1 className="text-2xl font-bold tracking-wide md:text-3xl">{title}</h1>
+        {desc && <p className="mt-1.5 text-xs text-[var(--dim)] md:text-sm">{desc}</p>}
       </div>
       {children && (
         <div className="flex w-full flex-wrap items-center gap-2 md:w-auto md:flex-nowrap md:gap-3">

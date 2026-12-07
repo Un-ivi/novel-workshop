@@ -63,11 +63,11 @@ export default function InspirationBox() {
           placeholder="随手记点什么：一个画面、一句对白、一个反转……（Ctrl+Enter 快速入箱）"
           className="editor-area w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 py-3 text-sm leading-relaxed outline-none transition-colors focus:border-[var(--accent)]"
         />
-        <div className="mt-3 flex items-center gap-3">
-          <button onClick={() => void add()} disabled={!text.trim()} className="btn-grad rounded-lg px-5 py-2 text-sm font-semibold text-white disabled:opacity-40">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button onClick={() => void add()} disabled={!text.trim()} className="shrink-0 whitespace-nowrap btn-grad rounded-lg px-5 py-2 text-sm font-semibold text-white disabled:opacity-40">
             ＋ 存入碎片箱
           </button>
-          <div className="ml-auto flex gap-1.5">
+          <div className="ml-auto flex shrink-0 gap-1">
             {(
               [
                 ['all', '全部'],
@@ -78,7 +78,7 @@ export default function InspirationBox() {
               <button
                 key={k}
                 onClick={() => setFilter(k)}
-                className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                className={`whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-medium transition-colors ${
                   filter === k ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'text-[var(--dim)] hover:text-[var(--text)]'
                 }`}
               >

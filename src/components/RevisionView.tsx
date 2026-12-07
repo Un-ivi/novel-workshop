@@ -88,10 +88,10 @@ function ItemRow({
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commitNotes}
-        rows={Math.min(4, Math.max(2, Math.ceil(draft.length / 46)))}
+        rows={Math.max(2, Math.ceil(draft.length / 32))}
         placeholder="本章修改要点"
         disabled={disabled || executed}
-        className="editor-area w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-xs leading-relaxed text-[var(--dim)] outline-none transition-colors focus:border-[var(--accent)] focus:text-[var(--text)] disabled:opacity-70"
+        className="editor-area field-sizing-content w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-xs leading-relaxed text-[var(--dim)] outline-none transition-colors focus:border-[var(--accent)] focus:text-[var(--text)] disabled:opacity-70"
       />
 
       {!executed && (

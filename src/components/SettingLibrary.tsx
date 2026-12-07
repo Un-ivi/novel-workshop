@@ -58,7 +58,7 @@ function CardModal({ initial, isNew, onClose }: { initial: SettingCard; isNew: b
       aria-label={isNew ? '新建设定卡' : '编辑设定卡'}
     >
       <div
-        className="animate-scale max-h-[85vh] w-[640px] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-2xl"
+        className="animate-scale max-h-[85vh] w-[calc(100vw-2rem)] max-w-[640px] overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 shadow-2xl md:p-6"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-5 flex items-center justify-between">
@@ -137,9 +137,9 @@ function CardModal({ initial, isNew, onClose }: { initial: SettingCard; isNew: b
                       fields[i] = { ...f, value: e.target.value }
                       patch({ fields })
                     }}
-                    rows={Math.min(3, Math.max(1, Math.ceil(f.value.length / 28)))}
+                    rows={Math.max(1, Math.ceil(f.value.length / 20))}
                     placeholder="内容"
-                    className="editor-area min-h-[38px] flex-1 resize-y rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
+                    className="editor-area field-sizing-content min-h-[38px] flex-1 resize-y rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
                   />
                   <button
                     onClick={() => patch({ fields: card.fields.filter((_, j) => j !== i) })}
@@ -265,15 +265,15 @@ function CoverPanel({ bookId }: { bookId: string }) {
             🖼
           </div>
         )}
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <div className="mb-2 text-sm font-semibold">书籍封面</div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <input
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && void generate()}
               placeholder="AI 生成封面：一句话描述画面，如「冷色系，雨夜街头，女子撑伞回眸」"
-              className="min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-xs outline-none transition-colors focus:border-[var(--accent)]"
+              className="min-w-[9rem] flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-xs outline-none transition-colors focus:border-[var(--accent)]"
             />
             {busy === 'generate' ? (
               <button
@@ -381,8 +381,8 @@ export default function SettingLibrary() {
 
       {/* 故事宪法 */}
       <div className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5">
-        <div className="mb-3 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="text-base">📜</span>
             <span className="font-semibold">故事宪法</span>
             <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">每次续写常驻注入</span>
@@ -404,13 +404,13 @@ export default function SettingLibrary() {
           placeholder="题材、基调、文风、叙事视角、核心冲突……如：都市悬疑，冷峻克制，第三人称限知视角，双线叙事，不写血腥细节。"
           className="editor-area w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 py-3 text-sm leading-relaxed outline-none transition-colors focus:border-[var(--accent)]"
         />
-        <div className="mt-3 flex gap-2">
+        <div className="mt-3 flex flex-wrap gap-2">
           <input
             value={constPrompt}
             onChange={(e) => setConstPrompt(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && void genConstitution()}
             placeholder="让 AI 帮你写宪法：一句话说你的想法，如「都市悬疑，女法医与连环案」"
-            className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-xs outline-none transition-colors focus:border-[var(--accent)]"
+            className="min-w-[9rem] flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel)] px-3 py-2 text-xs outline-none transition-colors focus:border-[var(--accent)]"
           />
           <button
             onClick={() => void genConstitution()}
@@ -424,14 +424,14 @@ export default function SettingLibrary() {
       </div>
 
       {/* 标签页 */}
-      <div className="animate-rise mb-4 flex gap-2">
+      <div className="animate-rise mb-4 flex gap-2 overflow-x-auto pb-1">
         {TABS.map((t) => {
           const n = (story.cards ?? []).filter((c) => c.kind === t.key).length
           return (
             <button
               key={t.key}
               onClick={() => setTab(t.key)}
-              className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm transition-all duration-300 ${
+              className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2 text-xs transition-all duration-300 md:px-4 md:py-2.5 md:text-sm ${
                 tab === t.key
                   ? 'btn-grad font-semibold text-white'
                   : 'border border-[var(--border)] bg-[var(--panel)] text-[var(--dim)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
@@ -492,14 +492,14 @@ export default function SettingLibrary() {
               )}
               <div className="mt-3 space-y-1.5 text-xs leading-relaxed text-[var(--dim)]">
                 {c.fields.filter((f) => f.value.trim()).slice(0, 3).map((f, j) => (
-                  <p key={j} className="truncate">
+                  <p key={j} className="line-clamp-2 md:line-clamp-none">
                     <span className="font-medium text-[var(--text)]">{f.label}</span>　{f.value}
                   </p>
                 ))}
               </div>
-              <div className="mt-3 flex items-center justify-between border-t border-[var(--border)] pt-2.5">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2.5">
                 <span className="text-[10px] text-[var(--dim)]">{c.fields.filter((f) => f.value.trim()).length} 项设定</span>
-                <div className="flex gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                <div className="flex gap-1 opacity-100 transition-opacity md:opacity-0 md:group-hover:opacity-100">
                   <button
                     onClick={(e) => {
                       e.stopPropagation()

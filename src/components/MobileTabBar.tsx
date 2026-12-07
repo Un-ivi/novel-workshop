@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import type { View } from '../store'
 import { NAV_ITEMS, BOOK_VIEWS } from './NavRail'
@@ -26,9 +26,22 @@ export default function MobileTabBar() {
   const story = useStore((s) => s.story)
   const setView = useStore((s) => s.setView)
   const showToast = useStore((s) => s.showToast)
-  const uiMode = useStore((s) => s.uiMode)
-  const setUiMode = useStore((s) => s.setUiMode)
   const [moreOpen, setMoreOpen] = useState(false)
+  const sheetRef = useRef<HTMLDivElement>(null)
+
+  // 打开「更多」时自动滚到当前页面所在分组，省得每次手动找
+  useEffect(() => {
+    if (!moreOpen) return
+    const timer = window.setTimeout(() => {
+      const sheet = sheetRef.current
+      const el = sheet?.querySelector<HTMLElement>('[aria-current="page"]')
+      if (!sheet || !el) return
+      const sr = sheet.getBoundingClientRect()
+      const er = el.getBoundingClientRect()
+      sheet.scrollTop += er.top - sr.top - sheet.clientHeight / 2 + er.height / 2
+    }, 60)
+    return () => window.clearTimeout(timer)
+  }, [moreOpen, view])
 
   const go = (key: View) => {
     if (!story && BOOK_VIEWS.has(key)) {
@@ -41,15 +54,12 @@ export default function MobileTabBar() {
     setView(key)
   }
 
-  // 普通模式只给「设置」；专业模式按组展示全部入口
-  const sections =
-    uiMode === 'simple'
-      ? [{ key: 'simple', label: '', items: NAV_ITEMS.filter((i) => i.key === 'settings') }]
-      : GROUP_ORDER.map((g) => ({
-          key: g,
-          label: GROUP_LABEL[g],
-          items: NAV_ITEMS.filter((i) => i.group === g)
-        })).filter((s) => s.items.length > 0)
+  // 取消普通/专业切换，固定按组展示全部入口
+  const sections = GROUP_ORDER.map((g) => ({
+    key: g,
+    label: GROUP_LABEL[g],
+    items: NAV_ITEMS.filter((i) => i.group === g)
+  })).filter((s) => s.items.length > 0)
 
   return (
     <>
@@ -65,6 +75,7 @@ export default function MobileTabBar() {
       {/* 「更多」底部抽屉：贴在 Tab 栏上方 */}
       {moreOpen && (
         <div
+          ref={sheetRef}
           className="animate-rise fixed inset-x-0 z-50 max-h-[62vh] overflow-y-auto rounded-t-2xl border-t border-[var(--border)] bg-[var(--panel)] px-4 pb-3 pt-3 shadow-2xl md:hidden"
           style={{ bottom: '4rem' }}
           role="dialog"
@@ -94,25 +105,7 @@ export default function MobileTabBar() {
             <span className="ml-auto text-[10px] text-[var(--dim)]">命令面板</span>
           </button>
 
-          {/* 普通/专业模式切换 */}
-          <div className="mb-4 flex items-center gap-2">
-            <span className="text-xs text-[var(--dim)]">模式</span>
-            <div className="flex flex-1 rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-1">
-              {(['simple', 'pro'] as const).map((m) => (
-                <button
-                  key={m}
-                  onClick={() => setUiMode(m)}
-                  className={`flex-1 rounded-lg py-1.5 text-xs font-medium transition-colors ${
-                    uiMode === m
-                      ? 'bg-[var(--panel)] text-[var(--accent)] shadow-sm'
-                      : 'text-[var(--dim)]'
-                  }`}
-                >
-                  {m === 'simple' ? '普通模式' : '专业模式'}
-                </button>
-              ))}
-            </div>
-          </div>
+          <div className="mb-2" />
 
           {sections.map((section) => (
             <div key={section.key} className="mb-2">
@@ -128,6 +121,7 @@ export default function MobileTabBar() {
                     <button
                       key={item.key}
                       onClick={() => go(item.key)}
+                      aria-current={active ? 'page' : undefined}
                       className={`flex flex-col items-center gap-1 rounded-xl border px-1 py-2.5 transition-colors ${
                         active
                           ? 'border-[var(--accent)]/30 bg-[var(--accent-soft)] text-[var(--accent)]'
@@ -158,7 +152,7 @@ export default function MobileTabBar() {
               onClick={() => go(t.key)}
               aria-label={t.label}
               aria-current={active ? 'page' : undefined}
-              className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${
+              className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-95 ${
                 active ? 'text-[var(--accent)]' : 'text-[var(--dim)]'
               }`}
             >
@@ -172,7 +166,7 @@ export default function MobileTabBar() {
           onClick={() => setMoreOpen((v) => !v)}
           aria-label="更多"
           aria-expanded={moreOpen}
-          className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 transition-colors duration-200 ${
+          className={`relative flex flex-1 flex-col items-center justify-center gap-0.5 transition-all duration-200 active:scale-95 ${
             moreOpen ? 'text-[var(--accent)]' : 'text-[var(--dim)]'
           }`}
         >

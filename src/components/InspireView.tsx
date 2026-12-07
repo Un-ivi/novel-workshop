@@ -1639,30 +1639,30 @@ export default function InspireView() {
             </Section>
 
             {/* 底部动作区（v2.9：整体重生成降为次按钮） */}
-            <div className="mt-6 flex items-center justify-between border-t border-[var(--border)] pt-5">
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border)] pt-5">
               <button
                 onClick={() => setConfirmAction('discard')}
                 disabled={genBp || regenRegion !== null || creating || volumeBusy || previewRunning}
-                className="rounded-xl px-4 py-2 text-sm text-[var(--dim)] transition-colors hover:bg-[var(--panel2)] hover:text-[var(--text)] disabled:opacity-40"
+                className="shrink-0 whitespace-nowrap rounded-xl px-4 py-2 text-sm text-[var(--dim)] transition-colors hover:bg-[var(--panel2)] hover:text-[var(--text)] disabled:opacity-40"
               >
                 放弃
               </button>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => setConfirmAction('regen')}
                   disabled={genBp || regenRegion !== null || creating || volumeBusy || previewRunning}
-                  className="rounded-xl border border-[var(--border)] px-4 py-2 text-sm text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="shrink-0 whitespace-nowrap rounded-xl border border-[var(--border)] px-3 py-2 text-xs text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 md:px-4 md:text-sm"
                 >
                   ↻ 全部重新生成
                 </button>
                 <button
                   onClick={() => void handlePreview()}
                   disabled={genBp || regenRegion !== null || creating || previewRunning || volumeBusy}
-                  className="rounded-xl border border-[var(--border)] px-4 py-2 text-sm text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="shrink-0 whitespace-nowrap rounded-xl border border-[var(--border)] px-3 py-2 text-xs text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40 md:px-4 md:text-sm"
                 >
                   {previewRunning ? '试写中…' : '试写开篇'}
                 </button>
-                <button onClick={() => void handleCreate()} disabled={genBp || regenRegion !== null || creating || previewRunning || volumeBusy || !bp.title.trim() || hasPlaceholderChapters} title={hasPlaceholderChapters ? '仍有占位章纲，请先生成或补充要点' : undefined} className="btn-grad rounded-xl px-8 py-2.5 text-sm font-semibold text-white disabled:opacity-40">
+                <button onClick={() => void handleCreate()} disabled={genBp || regenRegion !== null || creating || previewRunning || volumeBusy || !bp.title.trim() || hasPlaceholderChapters} title={hasPlaceholderChapters ? '仍有占位章纲，请先生成或补充要点' : undefined} className="btn-grad shrink-0 whitespace-nowrap rounded-xl px-5 py-2.5 text-sm font-semibold text-white disabled:opacity-40 md:px-8">
                   {creating ? '正在创建…' : hasPlaceholderChapters ? '请先补全章纲' : '创建这本书'}
                 </button>
               </div>
@@ -1674,7 +1674,7 @@ export default function InspireView() {
       {/* 确认弹窗（放弃 / 全部重新生成 / 分区重新生成） */}
       {(confirmAction || confirmRegen) && (
         <div className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-sm" onClick={() => { setConfirmAction(null); setConfirmRegen(null) }}>
-          <div className="animate-scale w-[380px] rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-[var(--shadow)]" onClick={(e) => e.stopPropagation()}>
+          <div className="animate-scale w-[calc(100vw-2rem)] max-w-[380px] rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5 shadow-[var(--shadow)] md:p-6" onClick={(e) => e.stopPropagation()}>
             {confirmAction === 'discard' ? (
               <>
                 <h3 className="text-base font-bold">放弃这个灵感？</h3>

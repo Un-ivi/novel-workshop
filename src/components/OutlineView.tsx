@@ -16,11 +16,11 @@ function StepStrip({ seed, outline }: { seed: StorySeed | null; outline: Outline
     { icon: '✍️', label: '逐章成书', done: false, active: false }
   ]
   return (
-    <div className="animate-rise mb-7 flex items-center gap-2">
+    <div className="animate-rise mb-5 flex flex-wrap items-center gap-1.5 md:mb-7 md:gap-2">
       {steps.map((s, i) => (
-        <div key={s.label} className="flex items-center gap-2">
+        <div key={s.label} className="flex items-center gap-1.5 md:gap-2">
           <div
-            className={`flex items-center gap-2 rounded-full border px-4 py-1.5 text-sm transition-all duration-300 ${
+            className={`flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs transition-all duration-300 md:gap-2 md:px-4 md:py-1.5 md:text-sm ${
               s.active
                 ? 'btn-grad border-transparent font-semibold text-white'
                 : s.done
@@ -31,7 +31,7 @@ function StepStrip({ seed, outline }: { seed: StorySeed | null; outline: Outline
             <span>{s.done ? '✓' : s.icon}</span>
             {s.label}
           </div>
-          {i < steps.length - 1 && <span className="text-[var(--dim)] opacity-60">›</span>}
+          {i < steps.length - 1 && <span className="hidden text-[var(--dim)] opacity-60 sm:inline">›</span>}
         </div>
       ))}
     </div>
@@ -89,20 +89,20 @@ function IdeaSection() {
   void genOutlineDirect
 
   const seedField = (key: keyof StorySeed, label: string, rows = 2) => (
-    <div className="flex gap-3">
-      <label className="w-16 shrink-0 pt-2 text-xs font-medium text-[var(--dim)]">{label}</label>
+    <div className="flex flex-col gap-1 md:flex-row md:gap-3">
+      <label className="shrink-0 text-[11px] font-medium text-[var(--dim)] md:w-16 md:pt-2 md:text-xs">{label}</label>
       <textarea
         value={seedDraft?.[key] ?? seed?.[key] ?? ''}
         onChange={(e) => setSeedDraft({ ...(seedDraft ?? seed!), [key]: e.target.value })}
-        rows={rows}
-        className="editor-area min-h-[34px] flex-1 resize-y rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-sm leading-relaxed outline-none transition-colors focus:border-[var(--accent)]"
+        rows={Math.max(2, rows)}
+        className="editor-area field-sizing-content min-h-[38px] w-full flex-1 resize-y rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-[13px] leading-relaxed outline-none transition-colors focus:border-[var(--accent)] md:text-sm"
       />
     </div>
   )
 
   return (
-    <div className="animate-rise mb-8 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6">
-      <div className="mb-4 flex items-center justify-between">
+    <div className="animate-rise mb-8 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-lg font-bold">💬 灵感对话</h2>
         {seed && (
           <button
@@ -128,16 +128,16 @@ function IdeaSection() {
       />
 
       {!questions.length && !seed && (
-        <div className="mt-3 flex items-center gap-3">
+        <div className="mt-3 flex flex-wrap items-center gap-2">
           <button
             onClick={() => void ask()}
             disabled={!idea.trim() || genLoading || !hasKey}
             title={!hasKey ? '需要先在设置里配置 API Key' : ''}
-            className="btn-grad rounded-lg px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+            className="btn-grad shrink-0 whitespace-nowrap rounded-lg px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
           >
             {genLoading ? '思考中…' : '🤔 让 AI 追问几个问题'}
           </button>
-          <span className="text-xs text-[var(--dim)]">AI 会问 3-5 个问题帮你想清楚方向（也可跳过）</span>
+          <span className="min-w-0 text-xs text-[var(--dim)]">AI 会问 3-5 个问题帮你想清楚方向（也可跳过）</span>
         </div>
       )}
 
@@ -160,11 +160,11 @@ function IdeaSection() {
               </div>
             </div>
           ))}
-          <div className="flex items-center gap-3 pt-1">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
               onClick={() => void makeSeed()}
               disabled={genLoading || !hasKey}
-              className="btn-grad rounded-lg px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+              className="btn-grad shrink-0 whitespace-nowrap rounded-lg px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
             >
               {genLoading ? '整理中…' : '🌱 沉淀为故事种子'}
             </button>
@@ -194,12 +194,12 @@ function IdeaSection() {
       {/* 故事种子卡 */}
       {seed && (
         <div className="animate-scale mt-4 rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-sm font-bold text-[var(--accent)]">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-sm font-bold text-[var(--accent)]">
               🌱 故事种子
-              <span className="rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-normal text-[var(--dim)]">可编辑 · 你说了算</span>
+              <span className="whitespace-nowrap rounded-full bg-[var(--panel)] px-2 py-0.5 text-[10px] font-normal text-[var(--dim)]">可编辑 · 你说了算</span>
             </span>
-            <div className="flex gap-3 text-xs">
+            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
               {seedDraft && (
                 <button onClick={() => void saveSeed()} className="font-semibold text-[var(--accent)] hover:underline">
                   保存修改
@@ -207,7 +207,7 @@ function IdeaSection() {
               )}
               <button
                 onClick={() => void setConstitution(`题材：${seed.genre}。基调与文风：${seed.tone}。核心设定：${seed.premise}`)}
-                className="text-[var(--dim)] hover:text-[var(--accent)]"
+                className="whitespace-nowrap text-[var(--dim)] hover:text-[var(--accent)]"
                 title="把种子要点写入故事宪法，每次续写常驻注入"
               >
                 📜 同步为故事宪法
@@ -301,13 +301,13 @@ function OutlineSection() {
   if (!story) return null
 
   return (
-    <div className="animate-rise mb-8 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6">
+    <div className="animate-rise mb-8 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-center gap-2 text-lg font-bold">🗂️ 大纲工作台</h2>
         <div className="flex flex-wrap items-center gap-2">
           {/* 逐章生成进度条 */}
           {genState.running ? (
-            <div className="animate-fade flex items-center gap-3 rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-1.5">
+            <div className="animate-fade flex max-w-full flex-wrap items-center gap-2 rounded-xl border border-[var(--accent)] bg-[var(--accent-soft)] px-3 py-1.5">
               <div className="h-1.5 w-28 overflow-hidden rounded-full bg-[var(--panel2)]">
                 <div
                   className="btn-grad h-full transition-all duration-500"
@@ -419,27 +419,28 @@ function OutlineSection() {
                 className="animate-rise group rounded-xl border border-[var(--border)] bg-[var(--panel2)] p-3.5 transition-colors hover:border-[var(--accent)]"
                 style={{ animationDelay: `${Math.min(i * 0.04, 0.6)}s` }}
               >
-                <div className="flex items-center gap-3">
+                <div className="grid grid-cols-[auto_1fr] items-center gap-2 md:flex md:flex-nowrap md:gap-3">
                   <span className="btn-grad flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white">
                     {i + 1}
                   </span>
                   <input
                     value={o.title}
                     onChange={(e) => void patch(outline.map((x) => (x.id === o.id ? { ...x, title: e.target.value } : x)))}
-                    className="flex-1 rounded-md bg-transparent px-2 py-1 text-sm font-semibold outline-none transition-colors hover:bg-[var(--panel)] focus:bg-[var(--panel)]"
+                    className="min-w-0 w-full rounded-md bg-transparent px-2 py-1 text-sm font-semibold outline-none transition-colors hover:bg-[var(--panel)] focus:bg-[var(--panel)]"
                   />
                   <select
                     value={o.hookType ?? ''}
                     onChange={(e) => void setOutlineHookType(o.id, (e.target.value || undefined) as HookType | undefined)}
                     title="章末钩子类型（留空则用 AI 规划）"
-                    className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--panel)] px-1.5 py-1 text-[10px] text-[var(--dim)] outline-none"
+                    className="col-span-2 w-full justify-self-start rounded-md border border-[var(--border)] bg-[var(--panel)] px-1.5 py-1 text-[10px] text-[var(--dim)] outline-none md:col-span-1 md:w-auto md:shrink-0"
                   >
                     <option value="">🪝 默认钩子</option>
                     {HOOK_TYPES.map((h) => (
                       <option key={h} value={h}>🪝 {h}</option>
                     ))}
                   </select>
-                  <div className="flex shrink-0 gap-1 text-xs text-[var(--dim)] opacity-0 transition-opacity group-hover:opacity-100">
+                  {/* 触屏没有 hover，操作按钮必须常显；桌面仍悬停出现 */}
+                  <div className="col-span-2 flex shrink-0 justify-end gap-1 text-xs text-[var(--dim)] opacity-100 transition-opacity md:col-span-1 md:opacity-0 md:group-hover:opacity-100">
                     <button onClick={() => void move(o.id, -1)} disabled={i === 0} title="上移" className="px-1.5 hover:text-[var(--accent)] disabled:opacity-30">↑</button>
                     <button onClick={() => void move(o.id, 1)} disabled={i === outline.length - 1} title="下移" className="px-1.5 hover:text-[var(--accent)] disabled:opacity-30">↓</button>
                     <button onClick={() => void insertAfter(o.id)} title="在后面插入一章" className="px-1.5 hover:text-[var(--accent)]">＋</button>
@@ -462,21 +463,21 @@ function OutlineSection() {
                 <textarea
                   value={o.summary}
                   onChange={(e) => void patch(outline.map((x) => (x.id === o.id ? { ...x, summary: e.target.value } : x)))}
-                  rows={Math.min(4, Math.max(2, Math.ceil(o.summary.length / 44)))}
+                  rows={Math.max(2, Math.ceil(o.summary.length / 30))}
                   placeholder="本章剧情梗概（含章末钩子）"
-                  className="editor-area mt-2 w-full resize-y rounded-md bg-transparent px-2 py-1 text-xs leading-relaxed text-[var(--dim)] outline-none transition-colors hover:bg-[var(--panel)] focus:bg-[var(--panel)] focus:text-[var(--text)]"
+                  className="editor-area field-sizing-content mt-2 min-h-[40px] w-full resize-y rounded-md bg-transparent px-2 py-1 text-xs leading-relaxed text-[var(--dim)] outline-none transition-colors hover:bg-[var(--panel)] focus:bg-[var(--panel)] focus:text-[var(--text)]"
                 />
                 {/* M5：正文状态行 */}
-                <div className="mt-1.5 flex items-center gap-3 px-2">
+                <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 px-2">
                   <span
-                    className="rounded-full bg-[var(--panel2)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--dim)]"
+                    className="whitespace-nowrap rounded-full bg-[var(--panel2)] px-2 py-0.5 text-[10px] tabular-nums text-[var(--dim)]"
                     title="节拍器期望强度（0-10，按全书起承转合计算）"
                   >
                     ⚡ 张力 {curve[i]?.expected.toFixed(1)}（{curve[i]?.role}）
                   </span>
                   {o.chapterId ? (
                     <>
-                      <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
+                      <span className="whitespace-nowrap rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--accent)]">
                         ✅ 已成文
                       </span>
                       <button
@@ -484,14 +485,14 @@ function OutlineSection() {
                           void selectChapter(o.chapterId!)
                           setView('write')
                         }}
-                        className="text-[11px] text-[var(--dim)] transition-colors hover:text-[var(--accent)]"
+                        className="whitespace-nowrap text-[11px] text-[var(--dim)] transition-colors hover:text-[var(--accent)]"
                       >
                         去编辑 ›
                       </button>
                       <button
                         onClick={() => void generateOne(o.id)}
                         disabled={genState.running || !hasKey}
-                        className="text-[11px] text-[var(--dim)] transition-colors hover:text-[var(--accent)] disabled:opacity-40"
+                        className="whitespace-nowrap text-[11px] text-[var(--dim)] transition-colors hover:text-[var(--accent)] disabled:opacity-40"
                         title="重新生成本章正文（原稿自动备份，前情摘要同步更新）"
                       >
                         ↻ 重写正文
@@ -502,7 +503,7 @@ function OutlineSection() {
                       onClick={() => void generateOne(o.id)}
                       disabled={genState.running || !hasKey}
                       title={!hasKey ? '需要先配置 API Key' : '生成本章正文'}
-                      className="flex items-center gap-1 text-[11px] font-medium text-[var(--accent)] transition-opacity hover:opacity-70 disabled:opacity-40"
+                      className="flex items-center gap-1 whitespace-nowrap text-[11px] font-medium text-[var(--accent)] transition-opacity hover:opacity-70 disabled:opacity-40"
                     >
                       <Icon name="write" size={11} />
                       {genState.running && genState.currentTitle === o.title ? '生成中…' : '✍️ 生成正文'}
@@ -606,7 +607,7 @@ function OutlineLevelsSection() {
   )
 
   return (
-    <div className="animate-rise mb-8 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6">
+    <div className="animate-rise mb-8 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-lg font-bold">🗺️ 三级大纲</h2>
         <span className="text-xs text-[var(--dim)]">全书 → 本卷 → 章纲，越往下越具体</span>
@@ -614,7 +615,7 @@ function OutlineLevelsSection() {
 
       <div className="space-y-4">
         <div>
-          <div className="mb-1.5 flex items-center gap-2">
+          <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
             {levelTag('L1')}
             <span className="text-sm font-semibold">全书大纲</span>
             <span className="text-[11px] text-[var(--dim)]">主线走向、关键转折与结局</span>
