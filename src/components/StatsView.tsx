@@ -330,7 +330,7 @@ function HeatmapSection() {
       </p>
 
       {/* 统计行 */}
-      <div className="mb-5 grid grid-cols-4 gap-3 text-center">
+      <div className="mb-5 grid grid-cols-2 gap-3 text-center sm:grid-cols-4">
         {[
           { label: '26 周净增', value: `${total.toLocaleString()} 字` },
           { label: '写作天数', value: `${grid.flatMap((w) => w.days).filter((c) => c && c.count > 0).length} 天` },
@@ -442,7 +442,7 @@ function UsageSection() {
       {/* v2.10：本月预算进度条（跨书汇总；单价未知时按"万 token"计） */}
       <BudgetBar />
       {/* 总消耗卡片 */}
-      <div className="animate-rise mb-8 grid grid-cols-4 gap-4">
+      <div className="animate-rise mb-8 grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
         {[
           { label: '总消耗', value: fmtTokens(totalTokens), sub: '输入 + 输出' },
           { label: '输入消耗', value: fmtTokens(summary!.totalPromptTokens), sub: '送入模型' },
@@ -549,7 +549,7 @@ export default function StatsView() {
   const totalChapters = books.reduce((n, b) => n + b.totalChapters, 0)
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="写作统计" desc="目标：把每一个想法都写完整">
         <div className="flex rounded-full border border-[var(--border)] bg-[var(--panel2)] p-1 text-xs">
           {(
@@ -575,7 +575,7 @@ export default function StatsView() {
       {tab === 'overview' && (
         <>
           {/* 总览 */}
-          <div className="animate-rise mb-8 grid grid-cols-3 gap-4">
+          <div className="animate-rise mb-8 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4">
         {[
           { label: '累计字数', value: fmtWords(totalWords), sub: '字' },
           { label: '章节总数', value: String(totalChapters), sub: '章' },

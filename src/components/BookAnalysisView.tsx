@@ -100,7 +100,7 @@ export default function BookAnalysisView() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-10 py-8">
+    <div className="mx-auto max-w-4xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="书籍分析" desc="把整章/整卷喂给 AI 编辑，得到文风、结构、对话占比与可借鉴技巧的体检报告" />
 
       {/* 输入区 */}

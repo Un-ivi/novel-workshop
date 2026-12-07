@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store'
+import type { ManuscriptPreview } from '../shared/types'
 import { ViewHeader, Icon, useEscape } from './Common'
+import OneSentenceWizard from './OneSentenceWizard'
 
 const fmt = (iso: string): string => {
   const d = new Date(iso)
@@ -31,6 +33,7 @@ export default function Home() {
   const books = useStore((s) => s.books)
   const openBook = useStore((s) => s.openBook)
   const createBook = useStore((s) => s.createBook)
+  const refreshBooks = useStore((s) => s.refreshBooks)
   /* v2.9：灵感多草稿（与灵感碎片箱零交集） */
   const inspireDrafts = useStore((s) => s.inspireDrafts)
   const loadInspireDraft = useStore((s) => s.loadInspireDraft)
@@ -44,8 +47,18 @@ export default function Home() {
   const [modalMode, setModalMode] = useState<'pick' | 'quick'>('pick')
   /** v2.9：草稿列表弹窗 */
   const [draftsModal, setDraftsModal] = useState(false)
-  // v2.9.6：草稿弹窗支持 Esc 关闭
-  useEscape(() => setDraftsModal(false))
+  /** v4.3：一句话开书向导 */
+  const [wizardOpen, setWizardOpen] = useState(false)
+  /** v4.3：存量书稿导入（预览确认弹窗） */
+  const [importPath, setImportPath] = useState<string | null>(null)
+  const [importPreview, setImportPreview] = useState<ManuscriptPreview | null>(null)
+  const [importTitle, setImportTitle] = useState('')
+  const [importBusy, setImportBusy] = useState(false)
+  // v2.9.6：草稿弹窗支持 Esc 关闭（v4.3：导入预览弹窗一起关）
+  useEscape(() => {
+    setDraftsModal(false)
+    setImportPreview(null)
+  })
   const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null)
   const [newTitle, setNewTitle] = useState('')
   const [exportingId, setExportingId] = useState<string | null>(null)
@@ -95,6 +108,41 @@ export default function Home() {
     await createBook(name)
   }
 
+  /** v4.3：选一份 txt/md 旧稿 → 识别分章 → 弹确认框 */
+  const handlePickManuscript = async () => {
+    try {
+      const path = await window.api.pickManuscriptFile()
+      if (!path) return
+      setCreating(false)
+      const preview = await window.api.manuscriptPreview(path)
+      setImportPath(path)
+      setImportPreview(preview)
+      setImportTitle(preview.title)
+    } catch (e) {
+      showHomeMsg(`识别失败：${String(e)}`)
+    }
+  }
+
+  /** v4.3：确认导入 → 建书并直接打开写作视图 */
+  const handleImportManuscript = async () => {
+    if (!importPath || importBusy) return
+    setImportBusy(true)
+    try {
+      const r = await window.api.importManuscript(importPath, importTitle.trim() || null)
+      setImportPreview(null)
+      setImportPath(null)
+      await refreshBooks()
+      if (r.bookId) await openBook(r.bookId)
+      showHomeMsg(
+        `已导入《${r.title}》：${r.totalChapters} 章 · ${fmtWords(r.totalWords)}。建议到「灵感 · 大纲」点「补全缺失记忆」，AI 续写才不失忆`
+      )
+    } catch (e) {
+      showHomeMsg(`导入失败：${String(e)}`)
+    } finally {
+      setImportBusy(false)
+    }
+  }
+
   const stats = [
     { label: '作品', value: String(books.length), unit: '本', icon: 'shelf' },
     { label: '累计字数', value: fmtWords(totalWords), unit: '', icon: 'write' },
@@ -126,15 +174,15 @@ export default function Home() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="我的书架" desc="把你的想法，变成一本完整的小说">
-        <div className="flex items-center gap-2.5">
-          <div className="relative">
+        <div className="flex w-full flex-wrap items-center gap-2.5 md:w-auto md:flex-nowrap">
+          <div className="relative w-full sm:w-auto">
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="搜索书名…"
-              className="h-10 w-52 rounded-xl border border-[var(--border)] bg-[var(--panel)] pl-9 pr-3 text-sm outline-none transition-all duration-300 placeholder:text-[var(--dim)] focus:w-64 focus:border-[var(--accent)] focus:shadow-[0_0_0_4px_var(--accent-soft)]"
+              className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel)] pl-9 pr-3 text-sm outline-none transition-all duration-300 placeholder:text-[var(--dim)] focus:border-[var(--accent)] focus:shadow-[0_0_0_4px_var(--accent-soft)] sm:w-52 sm:focus:w-64"
             />
             <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--dim)]">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -143,6 +191,13 @@ export default function Home() {
               </svg>
             </span>
           </div>
+          <button
+            onClick={() => void handlePickManuscript()}
+            title="把已有的 txt / md 书稿导入为新书"
+            className="flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3.5 text-xs text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)]"
+          >
+            导入旧稿
+          </button>
           <button
             onClick={() => setSortBy(sortBy === 'updated' ? 'words' : 'updated')}
             title="切换排序"
@@ -153,6 +208,25 @@ export default function Home() {
           </button>
         </div>
       </ViewHeader>
+
+      {/* v4.3：一句话开书主入口 */}
+      <button
+        onClick={() => setWizardOpen(true)}
+        className="animate-rise group mb-6 flex w-full items-center gap-4 rounded-2xl border border-[var(--accent)]/40 bg-gradient-to-r from-[var(--accent-soft)] to-transparent px-5 py-4 text-left transition-all duration-300 hover:-translate-y-0.5 hover:shadow-[var(--shadow)]"
+      >
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-white shadow-md">
+          <Icon name="spark" size={20} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-bold text-[var(--accent)]">一句话开书</span>
+          <span className="mt-0.5 block text-xs text-[var(--dim)]">
+            你只出想法，AI 自动完成访谈、设定、大纲和章节细纲，直接开写
+          </span>
+        </span>
+        <span className="shrink-0 rounded-xl bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-white transition-transform duration-300 group-hover:translate-x-0.5">
+          开始 →
+        </span>
+      </button>
 
       {/* v2.9：继续灵感入口条（存在草稿时显示，点开草稿列表弹窗） */}
       {inspireDrafts.length > 0 && (
@@ -172,7 +246,7 @@ export default function Home() {
       )}
 
       {/* 概览统计卡 */}
-      <div className="animate-rise mb-8 grid grid-cols-3 gap-4" style={{ animationDelay: '0.08s' }}>
+      <div className="animate-rise mb-8 grid grid-cols-1 gap-3 sm:grid-cols-3 sm:gap-4" style={{ animationDelay: '0.08s' }}>
         {stats.map((s) => (
           <div
             key={s.label}
@@ -197,7 +271,7 @@ export default function Home() {
       )}
 
       {/* 书籍网格 */}
-      <div className="grid grid-cols-3 gap-5 pb-16">
+      <div className="grid grid-cols-1 gap-5 pb-16 sm:grid-cols-2 lg:grid-cols-3">
         {shown.map((b, i) => (
           // 卡片用 div：内部需要嵌套「导出归档」按钮（button 不能嵌套 button）
           <div
@@ -282,7 +356,7 @@ export default function Home() {
             {modalMode === 'pick' ? (
               <>
                 <h3 className="text-lg font-bold">开启新的故事</h3>
-                <p className="mt-1.5 text-xs text-[var(--dim)]">两种开书方式，选一个适合你的</p>
+                <p className="mt-1.5 text-xs text-[var(--dim)]">选一个适合你的开始方式</p>
                 <div className="mt-5 grid grid-cols-2 gap-3.5">
                   {/* 从一句话开始：视觉主推（已有草稿 → 先选草稿，避免覆盖） */}
                   <button
@@ -316,6 +390,20 @@ export default function Home() {
                     <span className="mt-3 text-[11px] font-medium text-[var(--dim)] transition-all duration-300 group-hover:translate-x-1 group-hover:text-[var(--accent)]">→</span>
                   </button>
                 </div>
+                {/* v4.3：已有书稿导入 */}
+                <button
+                  onClick={() => void handlePickManuscript()}
+                  className="group mt-3.5 flex w-full items-center gap-3 rounded-2xl border border-dashed border-[var(--border)] px-4 py-3 text-left transition-all duration-300 hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+                >
+                  <span className="text-lg">📥</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-bold">导入旧稿</span>
+                    <span className="mt-0.5 block text-[11px] text-[var(--dim)]">
+                      已有 txt / md 书稿？自动按章节标题分卷分章，直接接着写
+                    </span>
+                  </span>
+                  <span className="text-xs text-[var(--dim)] transition-colors group-hover:text-[var(--accent)]">→</span>
+                </button>
                 <div className="mt-5 flex justify-end">
                   <button
                     onClick={() => setCreating(false)}
@@ -357,6 +445,75 @@ export default function Home() {
                 </div>
               </>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* v4.3：一句话开书向导（增量入口，不影响原有完整功能） */}
+      {wizardOpen && <OneSentenceWizard onClose={() => setWizardOpen(false)} />}
+
+      {/* v4.3：存量书稿导入预览（确认书名与分章后再建书） */}
+      {importPreview && (
+        <div
+          className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-sm"
+          onClick={() => setImportPreview(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="导入旧稿"
+        >
+          <div
+            className="animate-scale flex max-h-[80vh] w-[560px] flex-col rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6 shadow-[var(--shadow)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-lg font-bold">导入旧稿</h3>
+            <p className="mt-1.5 text-xs text-[var(--dim)]">
+              识别到 {importPreview.volumes.length} 卷 · {importPreview.totalChapters} 章 ·{' '}
+              {fmtWords(importPreview.totalWords)}，确认后创建为新书
+            </p>
+            <label className="mt-4 block text-xs font-medium text-[var(--dim)]">书名</label>
+            <input
+              autoFocus
+              value={importTitle}
+              onChange={(e) => setImportTitle(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && importTitle.trim()) void handleImportManuscript()
+              }}
+              className="mt-1.5 h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3.5 text-sm outline-none transition-all focus:border-[var(--accent)] focus:shadow-[0_0_0_4px_var(--accent-soft)]"
+            />
+            <div className="mt-4 min-h-0 flex-1 overflow-y-auto rounded-xl border border-[var(--border)]">
+              {importPreview.volumes.map((v, vi) => (
+                <div key={`${v.title}-${vi}`} className="border-b border-[var(--border)] last:border-b-0">
+                  <div className="sticky top-0 bg-[var(--panel2)] px-3.5 py-2 text-xs font-semibold">
+                    {v.title}
+                    <span className="ml-2 font-normal text-[var(--dim)]">{v.chapters.length} 章</span>
+                  </div>
+                  {v.chapters.map((c, ci) => (
+                    <div
+                      key={`${c.title}-${ci}`}
+                      className="flex items-center justify-between gap-3 px-3.5 py-1.5 text-xs text-[var(--dim)]"
+                    >
+                      <span className="truncate">{c.title}</span>
+                      <span className="shrink-0 tabular-nums">{c.wordCount.toLocaleString()} 字</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
+            </div>
+            <div className="mt-5 flex justify-end gap-2.5">
+              <button
+                onClick={() => setImportPreview(null)}
+                className="rounded-xl px-4 py-2 text-sm text-[var(--dim)] transition-colors hover:bg-[var(--panel2)] hover:text-[var(--text)]"
+              >
+                取消
+              </button>
+              <button
+                onClick={() => void handleImportManuscript()}
+                disabled={importBusy || !importTitle.trim()}
+                className="btn-grad rounded-xl px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
+              >
+                {importBusy ? '导入中…' : '确认导入'}
+              </button>
+            </div>
           </div>
         </div>
       )}

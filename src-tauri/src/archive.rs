@@ -292,6 +292,20 @@ fn extract_novel_dir(zip: &mut zip::ZipArchive<File>, dst: &Path) -> Result<u32,
         if name == MANIFEST_NAME || !name.starts_with(NOVEL_PREFIX) {
             continue;
         }
+        // v4.4 修复：目录条目天然以 "/" 结尾，is_safe_zip_path 会把它当空组件拒绝；
+        // 先识别目录并去掉尾斜杠再做安全校验，否则含 chapters/ 的正常归档无法导入
+        if zf.is_dir() {
+            let rel = name[NOVEL_PREFIX.len()..].trim_end_matches('/');
+            if rel.is_empty() {
+                continue;
+            }
+            if !is_safe_zip_path(&format!("{NOVEL_PREFIX}{rel}")) {
+                return Err(format!("归档包含不安全路径，已中止导入：{name}"));
+            }
+            let target = dst.join(rel);
+            fs::create_dir_all(&target).map_err(|e| format!("创建解包目录失败：{e}"))?;
+            continue;
+        }
         if !is_safe_zip_path(&name) {
             return Err(format!("归档包含不安全路径，已中止导入：{name}"));
         }
@@ -304,9 +318,7 @@ fn extract_novel_dir(zip: &mut zip::ZipArchive<File>, dst: &Path) -> Result<u32,
             return Err(format!("归档包含仅大小写不同的重复文件，已中止导入：{rel}"));
         }
         let target = dst.join(rel);
-        if zf.is_dir() {
-            fs::create_dir_all(&target).map_err(|e| format!("创建解包目录失败：{e}"))?;
-        } else {
+        {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(|e| format!("创建解包目录失败：{e}"))?;
             }

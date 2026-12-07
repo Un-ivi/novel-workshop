@@ -28,6 +28,10 @@ const STAGE_SUMMARIZE: &str = "summarize";
 const STAGE_CHARACTERS: &str = "characters";
 const STAGE_DONE: &str = "done";
 
+/// v4.3：章节质量兜底——低于最低字数自动补写（目标 1500 字，最低可接受 1200 字）
+const MIN_CHAPTER_WORDS: u64 = 1200;
+const TARGET_CHAPTER_WORDS: u64 = 1500;
+
 /// emit 阶段事件：pipeline://stage {bookId, itemId, stage, message, round, payload}
 fn emit_stage(
     app: &AppHandle,
@@ -324,6 +328,37 @@ async fn run_inner(
         if content.trim().is_empty() {
             return Err("初稿为空（可能已中断或模型返回空内容）".into());
         }
+        // v4.3：字数兜底——模型有时不截断，但只写几百字就收尾。
+        // 以已写内容为上文继续补写，最多两轮；补写失败不阻断本章，只保留现有内容并提示。
+        let mut extend_round = 0u32;
+        while crate::types::count_words(&content) < MIN_CHAPTER_WORDS && extend_round < 2 {
+            check_abort(token)?;
+            let words = crate::types::count_words(&content);
+            extend_round += 1;
+            emit_stage(app, book_id, item_id, STAGE_DRAFT,
+                &format!("初稿偏短（约 {words} 字），正在补写（第 {extend_round} 轮）…"), None,
+                json!({ "short": true, "words": words }));
+            let tail: String = content.chars().rev().take(3000).collect::<String>().chars().rev().collect();
+            let (s2, u2, mt2) = prompt::draft_extend_stage(
+                &story, &item, order - 1, &tail, &injection, words, TARGET_CHAPTER_WORDS);
+            let usage2 = llm::UsageCtx::new(&dir, book_id, "draft_extend", Some(order as u32));
+            match llm::call_model_meta(&drafter_config, &s2, &u2, mt2, Some(token), Some(&usage2)).await {
+                Ok(cont) if !token.is_cancelled() && !cont.text.trim().is_empty() => {
+                    content = prompt::join_tail(&content, &cont.text);
+                    let after = crate::types::count_words(&content);
+                    emit_stage(app, book_id, item_id, STAGE_DRAFT,
+                        &format!("已补写到约 {after} 字"), None,
+                        json!({ "words": after, "added": after.saturating_sub(words) }));
+                }
+                _ => break,
+            }
+        }
+        let final_draft_words = crate::types::count_words(&content);
+        if final_draft_words < MIN_CHAPTER_WORDS {
+            emit_stage(app, book_id, item_id, STAGE_DRAFT,
+                &format!("本章字数仍偏少（约 {final_draft_words} 字），已保留现有内容，建议复查或重跑"), None,
+                json!({ "short": true, "words": final_draft_words }));
+        }
         // v2.3（N2）：记录修订前的 AI 初稿快照（写入章元数据 draft，供「对比初稿」差异视图）
         let draft_snapshot = content.clone();
 
@@ -534,25 +569,40 @@ async fn run_inner(
         let (system, user, max_tokens) = prompt::summary_stage(&item.title, &content);
         let usage = llm::UsageCtx::new(&dir, book_id, STAGE_SUMMARIZE, Some(order as u32));
         let summary_res = llm::call_model(&drafter_config, &system, &user, max_tokens, Some(token), Some(&usage)).await;
+        // v4.3：摘要生成失败时用正文开篇兜底——宁可摘要粗糙，也不能让前情链断裂，
+        // 否则后续章节会丢上下文、人物与剧情开始漂移
+        let summary_text = match summary_res {
+            Ok(s) if !s.trim().is_empty() => s.trim().to_string(),
+            _ => {
+                let excerpt: String = content.trim().chars().take(160).collect();
+                if !excerpt.is_empty() {
+                    emit_stage(app, book_id, item_id, STAGE_SUMMARIZE,
+                        "剧情摘要生成失败，已用本章开篇兜底（后续章节仍能接上前情）", None,
+                        json!({ "fallback": true }));
+                    format!("{excerpt}…")
+                } else {
+                    String::new()
+                }
+            }
+        };
         {
             // v2.3（R5）：重读最新 story，只写回摘要与场景记忆（流水线负责字段）
             let _g = storage::write_lock();
             let mut fresh = storage::load_story_from(&dir, book_id)?;
-            if let Ok(summary) = summary_res {
-                let summary = summary.trim().to_string();
+            if !summary_text.is_empty() {
                 if let Some(c) = fresh
                     .volumes
                     .iter_mut()
                     .flat_map(|v| v.chapters.iter_mut())
                     .find(|c| c.id == chapter_id)
                 {
-                    c.summary = Some(summary.clone());
+                    c.summary = Some(summary_text.clone());
                 }
                 // 场景摘要入分层记忆
                 if let Some(entry) = fresh.memory.scene_summaries.iter_mut().find(|e| e.key == chapter_id) {
-                    entry.text = summary;
+                    entry.text = summary_text;
                 } else {
-                    fresh.memory.scene_summaries.push(crate::types::MemoryEntry { key: chapter_id.clone(), text: summary });
+                    fresh.memory.scene_summaries.push(crate::types::MemoryEntry { key: chapter_id.clone(), text: summary_text });
                 }
             }
             if debt_was_due {

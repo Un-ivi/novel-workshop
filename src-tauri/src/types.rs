@@ -130,6 +130,9 @@ pub struct PipelineConfig {
     /// 每章流水线自动提取/更新人物状态（关闭则仅手动维护）
     #[serde(default = "default_true")]
     pub update_characters: bool,
+    /// v4.4：手动写作保存后自动刷新本章剧情档案（默认关闭，避免悄悄消耗额度）
+    #[serde(default)]
+    pub auto_memory: bool,
 }
 
 impl Default for PipelineConfig {
@@ -141,6 +144,7 @@ impl Default for PipelineConfig {
             revise: true,
             max_revise_rounds: 2,
             update_characters: true,
+            auto_memory: false,
         }
     }
 }
@@ -336,6 +340,34 @@ pub struct BookMeta {
     pub total_words: u64,
 }
 
+/* ---------- v4.4：WebDAV 同步 ---------- */
+
+/// WebDAV 同步配置（密码与其他 API Key 一样加密落盘）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WebdavConfig {
+    /// 同步根地址，如 https://dav.jianguoyun.com/dav/novel
+    pub url: String,
+    pub username: String,
+    pub password: String,
+    /// 启动时自动同步（默认关）
+    pub enabled: bool,
+    pub last_sync_at: Option<String>,
+}
+
+/// 一次同步的统计结果
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WebdavSyncSummary {
+    pub uploaded: u32,
+    pub downloaded: u32,
+    pub conflicts: u32,
+    pub skipped: u32,
+    /// 单本失败信息（不中断整体同步）
+    pub errors: Vec<String>,
+    pub last_sync_at: String,
+}
+
 /* ---------- LLM ---------- */
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -416,6 +448,8 @@ pub struct AiRequest {
     pub title: String,
     pub text: String,
     pub sel_text: Option<String>,
+    /// v4.3：选区指令的额外要求（如「更紧张一点」；仅润色/扩写使用）
+    pub instruction: Option<String>,
     pub constitution: Option<String>,
     pub cards: Option<Vec<InjectCard>>,
     pub knowledge: Option<Vec<KnowledgeEntry>>,
@@ -465,6 +499,20 @@ pub struct ExportResult {
     pub ok: bool,
     pub path: Option<String>,
     pub error: Option<String>,
+}
+
+/// v4.3：范围 / 平台化导出参数（全部可缺省 = 全书按通用模板导出）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ExportOptions {
+    /// 只导出某一卷（卷 id；None = 全部卷）
+    pub volume_id: Option<String>,
+    /// 起始章（全书连续序号，1-based；None = 从第一章）
+    pub chapter_from: Option<u32>,
+    /// 结束章（含；None = 到最后一章）
+    pub chapter_to: Option<u32>,
+    /// 平台模板：plain / qidian / fanqie / jj（None = plain）
+    pub platform: Option<String>,
 }
 
 /// 流水线结果：阻塞式返回最新 Story（与 v1 genChapter 兼容）
@@ -742,6 +790,9 @@ pub struct AppConfig {
     #[serde(default = "default_archive_reminder_days")]
     pub archive_reminder_days: u32,
     /* ----- v2.10：预算 / 自动归档 / 同步盘提示（serde default → 旧 config.json 零迁移） ----- */
+    /// v4.4：WebDAV 同步配置
+    #[serde(default)]
+    pub webdav: WebdavConfig,
     /// 月预算（0 = 不限）。单位由 budget_unit 决定
     pub budget_monthly: f64,
     /// 预算单位："cny" | "token"（单价为 0 时自动降级为 token 口径）
@@ -920,6 +971,46 @@ pub struct ArchiveImportResult {
     pub book_id: Option<String>,
     /// true = 覆盖了原有书籍（导入前已强制快照到 versions/pre-import-<ts>/）
     pub overwrote: bool,
+}
+
+/* ---------- v4.3：存量书稿导入（txt/md → 自动分卷分章） ---------- */
+
+/// 导入预览：单个章节（只回传标题与字数，不回传正文）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ManuscriptChapterPreview {
+    pub title: String,
+    pub word_count: u64,
+}
+
+/// 导入预览：单卷
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ManuscriptVolumePreview {
+    pub title: String,
+    pub chapters: Vec<ManuscriptChapterPreview>,
+}
+
+/// 导入预览（manuscript_preview 返回）：识别到的书名与分章结果
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ManuscriptPreview {
+    pub title: String,
+    pub volumes: Vec<ManuscriptVolumePreview>,
+    pub total_chapters: u64,
+    pub total_words: u64,
+}
+
+/// 导入结果（import_manuscript 返回）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ManuscriptImportResult {
+    pub ok: bool,
+    pub error: Option<String>,
+    pub book_id: Option<String>,
+    pub title: Option<String>,
+    pub total_chapters: u64,
+    pub total_words: u64,
 }
 
 /* ---------- v2.6：多书世界观共享 ---------- */

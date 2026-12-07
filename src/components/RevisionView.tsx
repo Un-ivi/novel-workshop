@@ -257,7 +257,7 @@ export default function RevisionView() {
 
   if (!story) {
     return (
-      <div className="mx-auto max-w-5xl px-10 py-8">
+      <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
         <ViewHeader title="全书改稿" desc="一句话指令，AI 找出受影响章节并逐章改写——你批准才动手" />
         <div className="rounded-2xl border border-dashed border-[var(--border)] p-12 text-center text-sm text-[var(--dim)]">
           还没有打开的作品，先去书架挑一本吧
@@ -275,7 +275,7 @@ export default function RevisionView() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader
         title="全书改稿"
         desc="写一句改稿要求，AI 先分析出受影响章节与修改要点；你逐条批准后，才会按批（≤3 章）改写——执行前自动全书快照"

@@ -1,4 +1,5 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { getCurrentWindow } from '@tauri-apps/api/window'
 import { useStore } from './store'
 import NavRail from './components/NavRail'
 import Home from './components/Home'
@@ -19,6 +20,10 @@ import StyleAnalyzeView from './components/StyleAnalyzeView'
 import RevisionView from './components/RevisionView'
 import WorldView from './components/WorldView'
 import InspireView from './components/InspireView'
+import ReadView from './components/ReadView'
+import GenerationCenter from './components/GenerationCenter'
+import MobileTabBar from './components/MobileTabBar'
+import CommandPalette from './components/CommandPalette'
 
 export default function App() {
   const theme = useStore((s) => s.theme)
@@ -27,10 +32,90 @@ export default function App() {
   const story = useStore((s) => s.story)
   const persist = useStore((s) => s.persist)
   const setFocusMode = useStore((s) => s.setFocusMode)
+  /* v4.4：键盘优先——命令面板 */
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const paletteOpenRef = useRef(false)
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+
+  useEffect(() => {
+    paletteOpenRef.current = paletteOpen
+  }, [paletteOpen])
+
+  // 手机端「更多」抽屉通过自定义事件打开命令面板（键盘快捷键在触屏上不可用）
+  useEffect(() => {
+    const open = () => setPaletteOpen(true)
+    window.addEventListener('nw:open-palette', open)
+    return () => window.removeEventListener('nw:open-palette', open)
+  }, [])
+
+  // v4.4：退出应用时先落盘；开启 WebDAV 自动同步则再同步一次（最多等 15 秒）
+  useEffect(() => {
+    let unlisten: (() => void) | undefined
+    let closing = false
+    const setup = async () => {
+      const win = getCurrentWindow()
+      unlisten = await win.onCloseRequested(async (event) => {
+        if (closing) return
+        // 必须先同步调用 preventDefault，异步检查完再放行
+        event.preventDefault()
+        closing = true
+        try {
+          const st = useStore.getState()
+          if (st.story) {
+            await st.flushOutline()
+            await st.persist()
+          }
+          const wd = await window.api.webdavConfigGet().catch(() => null)
+          const s2 = useStore.getState()
+          if (wd?.enabled && wd.url.trim() && !s2.aiRunning && !s2.genState.running) {
+            await Promise.race([
+              window.api.webdavSync().catch(() => undefined),
+              new Promise((resolve) => window.setTimeout(resolve, 15000))
+            ])
+          }
+        } catch {
+          // 落盘或同步失败也必须允许退出
+        } finally {
+          await win.destroy()
+        }
+      })
+    }
+    void setup()
+    return () => unlisten?.()
+  }, [])
+
+  // v4.4：WebDAV 启动自动同步（默认关；只在没有打开书籍时执行，每 6 小时最多一次）
+  useEffect(() => {
+    let cancelled = false
+    const timer = window.setTimeout(async () => {
+      try {
+        const wd = await window.api.webdavConfigGet()
+        if (cancelled || !wd.enabled || !wd.url.trim()) return
+        const last = wd.lastSyncAt ? Date.parse(wd.lastSyncAt) : 0
+        if (Number.isFinite(last) && Date.now() - last < 6 * 3600 * 1000) return
+        // 打开着书时跳过，避免覆盖正在编辑的内容
+        if (useStore.getState().story) return
+        const r = await window.api.webdavSync()
+        if (cancelled) return
+        await useStore.getState().refreshBooks()
+        if (r.uploaded + r.downloaded + r.conflicts > 0) {
+          useStore.getState().showToast(`WebDAV 自动同步：上传 ${r.uploaded}，下载 ${r.downloaded}`)
+        }
+        if (r.errors.length > 0) {
+          useStore.getState().showToast(`WebDAV 自动同步有 ${r.errors.length} 项失败，请到设置页手动重试`)
+        }
+      } catch {
+        // 启动自动同步失败静默，用户可在设置页手动重试
+      }
+    }, 8000)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [])
 
   useEffect(() => {
     void useStore.getState().refreshBooks()
@@ -44,18 +129,50 @@ export default function App() {
       useStore.setState({ autoArchiveMsg: `已自动归档 ${n} 本书到 backups/auto/` })
       window.setTimeout(() => useStore.setState({ autoArchiveMsg: null }), 6000)
     })
-    // Ctrl+S 手动保存 / Ctrl+Enter AI 续写 / Esc 退出沉浸模式
+    // v4.4：Ctrl+K 命令面板 / Ctrl+Shift+M 刷新记忆 / Alt+↑↓ 上下章
+    // 既有：Ctrl+S 保存 / Ctrl+Enter AI 续写 / Esc 退出沉浸模式
     const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      const mod = e.ctrlKey || e.metaKey
+      if (mod && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+        return
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault()
+        void useStore.getState().refreshCurrentMemory(true)
+        return
+      }
+      if (e.altKey && !mod && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        const st = useStore.getState()
+        if (st.view === 'write' && st.story && st.chapterId) {
+          const ids = st.story.volumes.flatMap((v) => v.chapters.map((c) => c.id))
+          const i = ids.indexOf(st.chapterId)
+          const j = e.key === 'ArrowUp' ? i - 1 : i + 1
+          if (i >= 0 && j >= 0 && j < ids.length) {
+            e.preventDefault()
+            void st.selectChapter(ids[j])
+          }
+        }
+        return
+      }
+      if (mod && e.key.toLowerCase() === 's') {
         e.preventDefault()
         void persist()
       }
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      if (mod && e.key === 'Enter') {
         e.preventDefault()
         const st = useStore.getState()
         if (st.story && !st.aiRunning) void st.runAi('continue')
       }
-      if (e.key === 'Escape' && useStore.getState().focusMode) setFocusMode(false)
+      if (e.key === 'Escape') {
+        // 面板打开时 Esc 只关面板，不退出沉浸模式
+        if (paletteOpenRef.current) {
+          setPaletteOpen(false)
+          return
+        }
+        if (useStore.getState().focusMode) setFocusMode(false)
+      }
     }
     // 关闭握手：主进程在关窗前请求保存，落盘后确认关闭（主进程有 3 秒超时兜底）
     const offRequestSave = window.api.onRequestSave(() => {
@@ -109,6 +226,8 @@ export default function App() {
       // v2.8：灵感工作台（想法→访谈→蓝图；与灵感碎片箱零交集；入口仅书架，不入 NavRail）
       case 'inspire':
         return <InspireView />
+      case 'read':
+        return <ReadView />
       case 'stats':
         return <StatsView />
       case 'settings':
@@ -119,15 +238,22 @@ export default function App() {
   }
 
   // 沉浸模式：只留编辑区（顶栏由 Workspace 自己渲染退出按钮）
-  if (focusMode && view === 'write') return <Workspace />
+  if (focusMode && view === 'write')
+    return (
+      <div className="mobile-safe-top h-screen">
+        <Workspace />
+        <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      </div>
+    )
 
   // v2.10：同步盘一次性提示 / 自动归档结果（顶部横幅，不参与视图切换）
   const syncHint = useStore((s) => s.syncHint)
   const autoArchiveMsg = useStore((s) => s.autoArchiveMsg)
+  const toast = useStore((s) => s.toast)
   const dismissSyncHint = useStore((s) => s.dismissSyncHint)
 
   return (
-    <div className="bg-ambient flex h-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+    <div className="mobile-safe-top bg-ambient flex h-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]">
       <NavRail />
       <div className="flex min-w-0 flex-1 flex-col">
         {syncHint && (
@@ -148,10 +274,22 @@ export default function App() {
             </button>
           </div>
         )}
-        <div key={view} className="animate-fade min-h-0 flex-1 overflow-y-auto">
+        <div key={view} className="animate-fade min-h-0 flex-1 overflow-y-auto pb-20 md:pb-0">
           {renderView()}
         </div>
       </div>
+      {/* v4.3：全局生成中心（任何视图都能看到一键成书进度） */}
+      <GenerationCenter />
+      {/* v4.3：移动端底部导航（桌面端隐藏） */}
+      <MobileTabBar />
+      {/* v4.4：命令面板（Ctrl+K） */}
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
+      {/* v4.3：全局轻提示（未选中作品等）；移动端避开底部 Tab */}
+      {toast && (
+        <div className="animate-fade pointer-events-none fixed bottom-20 left-1/2 z-[80] -translate-x-1/2 rounded-xl border border-[var(--border)] bg-[var(--panel)] px-4 py-2.5 text-xs font-medium shadow-[var(--shadow)] md:bottom-6">
+          {toast}
+        </div>
+      )}
     </div>
   )
 }

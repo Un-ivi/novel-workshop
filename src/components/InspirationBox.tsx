@@ -24,7 +24,7 @@ export default function InspirationBox() {
 
   if (!story) {
     return (
-      <div className="mx-auto max-w-5xl px-10 py-8">
+      <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
         <ViewHeader title="灵感碎片箱" desc="点子不分大小，先存下来再说" />
         <div className="animate-scale rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-12 text-center">
           <p className="text-4xl">🫙</p>
@@ -44,7 +44,7 @@ export default function InspirationBox() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="灵感碎片箱" desc={`《${story.title}》· 点子不分大小，先存下来再说`}>
         <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-medium text-[var(--accent)]">
           {fragments.filter((f) => !f.used).length} 条待用

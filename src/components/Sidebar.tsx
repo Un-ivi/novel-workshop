@@ -4,7 +4,7 @@ import BlueprintViewer from './BlueprintViewer'
 import type { TrashChapter } from '../shared/types'
 
 /** 左侧：卷/章两级目录树（支撑超长篇） */
-export default function Sidebar() {
+export default function Sidebar({ mobile = false }: { mobile?: boolean }) {
   const story = useStore((s) => s.story)
   const chapterId = useStore((s) => s.chapterId)
   const selectChapter = useStore((s) => s.selectChapter)
@@ -15,6 +15,7 @@ export default function Sidebar() {
   const restoreTrash = useStore((s) => s.restoreTrash)
   const emptyTrash = useStore((s) => s.emptyTrash)
   const setView = useStore((s) => s.setView)
+  const closeBook = useStore((s) => s.closeBook)
   const openHookPicker = useStore((s) => s.openHookPicker)
   // v2.3（R6）：流水线运行期间禁用增删章（并发写 story.json 会与流水线保存互相覆盖）
   const genRunning = useStore((s) => s.genState.running)
@@ -71,10 +72,24 @@ export default function Sidebar() {
   let chapterIndex = 0 // 用于章节项交错入场
 
   return (
-    <aside className="animate-slide-right flex w-72 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--panel)]">
+    <aside
+      className={
+        mobile
+          ? 'animate-slide-right flex h-full w-full flex-col bg-[var(--panel)]'
+          : 'animate-slide-right hidden w-64 shrink-0 flex-col border-r border-[var(--border)] bg-[var(--panel)] lg:flex xl:w-72'
+      }
+    >
       <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--border)] px-4">
         <span className="text-xs font-semibold tracking-[0.15em] text-[var(--dim)]">章节目录</span>
         <div className="flex items-center gap-2">
+          {/* v4.4：关闭书籍并回书架；开启 WebDAV 自动同步时会顺带同步 */}
+          <button
+            onClick={() => void closeBook()}
+            title="关闭当前书籍并返回书架（开启 WebDAV 自动同步时会顺带同步）"
+            className="rounded-full border border-[var(--border)] px-2.5 py-0.5 text-[11px] text-[var(--dim)] transition-all duration-200 hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+          >
+            关书
+          </button>
           {/* v2.8：开书蓝图原文（只读；灵感模式成书时随书落盘，手动书无此文件） */}
           <button
             onClick={() => setBpOpen(true)}

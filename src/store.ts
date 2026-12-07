@@ -11,6 +11,7 @@ import type {
   CardKind,
   CharacterRelation,
   CharacterState,
+  ExportOptions,
   ForeshadowItem,
   FollowupResult,
   HooksConfig,
@@ -39,6 +40,9 @@ import { matchCards, matchKnowledge } from './shared/inject'
 
 /** 编辑器防抖保存间隔（ms） */
 const AUTOSAVE_DELAY = 800
+
+/** v4.3：章节字数兜底线（低于此值视为偏短；流水线会尝试自动补写） */
+const MIN_CHAPTER_WORDS = 1200
 
 /** v3.2：故事圣经空壳（旧书缺省字段时兜底） */
 export const EMPTY_BIBLE: StoryBible = {
@@ -74,12 +78,23 @@ export type View =
   | 'revision'
   | 'world'
   | 'inspire'
+  | 'read'
 
 /** 流水线日志条目 */
 export interface PipelineLogEntry {
   stage: string
   message: string
   at: string
+}
+
+/** v4.3：选区改写（润色/扩写）的待确认结果 */
+export interface AiPreview {
+  mode: AiMode
+  text: string
+  /** 生成前的正文快照（采用时按此重算替换，避免生成期间编辑导致偏移） */
+  base: string
+  selStart: number
+  selEnd: number
 }
 
 interface State {
@@ -91,6 +106,8 @@ interface State {
   content: string
   savedContent: string
   saving: boolean
+  /** v4.4：记忆维护进行中（单章/全书补全/自动维护共用） */
+  memoryBusy: boolean
   lastSavedAt: string | null
   /** 编辑器标题输入的本地草稿（回车/失焦时落盘） */
   titleDraft: string
@@ -100,6 +117,8 @@ interface State {
   focusMode: boolean
   /** 正文字号（px） */
   fontSize: number
+  /** v4.3：导航模式——simple 只留核心入口（面向普通用户），pro 展示全部功能 */
+  uiMode: 'simple' | 'pro'
   /** LLM 本地配置 */
   config: LlmConfig | null
   /** AI 流式状态 */
@@ -109,6 +128,8 @@ interface State {
   aiError: string | null
   /** v3.0：上次流式输出被截断（UI 提示"可再点一次"） */
   aiTruncated: boolean
+  /** v4.3：润色/扩写候选结果——生成完不直接写入正文，先 diff 预览再采用 */
+  aiPreview: AiPreview | null
   /** 编辑器光标与选区（AI 插入定位用） */
   cursorPos: number
   selStart: number | null
@@ -170,6 +191,8 @@ interface State {
   syncHint: string | null
   /** v2.10：自动归档结果提示（一次性；null = 不显示） */
   autoArchiveMsg: string | null
+  /** v4.3：全局轻提示（如「未选中任何作品」），2.6s 自动消失 */
+  toast: string | null
   /* ----- v2.7：备份管理/提醒 ----- */
   /** 备份设置（config.json；启动时加载） */
   backupSettings: BackupSettings | null
@@ -199,6 +222,12 @@ interface State {
   lintReviewing: string | null
   /** AI 复核结论（key 同上 → { verdict, reason, suggestion }） */
   lintReviews: Record<string, { verdict: string; reason: string; suggestion: string }>
+  /* ----- v4.3：生成完成后的自动质检 ----- */
+  autoQuality: AutoQualityState | null
+  /** v4.3：执行计划开关——开启后质检问题自动批准并立即改写（本地偏好，跨书保留） */
+  autoRunPlan: boolean
+  /** v4.3：自动质检触发的改稿计划 id（生成中心据此展示改写进度；null = 无） */
+  autoRevisionPlanId: string | null
   /* ----- v2.8：灵感模式（v2.9 多草稿） ----- */
   /** 当前灵感草稿（blueprints.json 多草稿中的活跃一份；null = 无进行中草稿） */
   inspireDraft: InspirationDraft | null
@@ -243,14 +272,22 @@ interface State {
 
   setTheme(theme: Theme): void
   setView(view: View): void
+  /** v4.3：弹一条全局轻提示（自动消失） */
+  showToast(msg: string): void
+  /** v4.3：切换导航模式（普通/专业） */
+  setUiMode(mode: 'simple' | 'pro'): void
   setFocusMode(on: boolean): void
   setFontSize(px: number): void
   loadConfig(): Promise<void>
   saveConfig(config: LlmConfig): Promise<void>
   setCursor(pos: number): void
   setSelection(start: number | null, end: number | null): void
-  runAi(mode: AiMode): Promise<void>
+  runAi(mode: AiMode, instruction?: string): Promise<void>
   stopAi(): void
+  /** v4.3：采用选区改写候选（按生成前快照替换回正文） */
+  applyAiPreview(): void
+  /** v4.3：放弃选区改写候选 */
+  discardAiPreview(): void
   /* ----- 设定库 ----- */
   aiDraftCard(kind: CardKind, prompt: string): Promise<Omit<SettingCard, 'id' | 'updatedAt'> | null>
   aiDraftConstitution(prompt: string): Promise<string | null>
@@ -276,6 +313,13 @@ interface State {
   setOutlineHookType(itemId: string, hookType: OutlineItem['hookType']): Promise<void>
   /* ----- v2：流水线配置（书级） ----- */
   updatePipeline(patch: Partial<PipelineConfig>): Promise<void>
+  /* ----- v4.4：记忆自动维护 ----- */
+  /** 刷新当前章记忆（默认连同人物状态一起更新） */
+  refreshCurrentMemory(updateCharacters?: boolean): Promise<void>
+  /** v4.4：更新全书各卷卷摘要（远层记忆） */
+  refreshVolumeMemory(): Promise<void>
+  /** 把后端返回的最新记忆合并进当前 story（只覆盖记忆/摘要/人物状态，避免冲掉其他未保存编辑） */
+  applyMemoryRefresh(fresh: Story): void
   updateHooksConfig(patch: Partial<HooksConfig>): Promise<void>
   /* ----- v2：章末钩子挑选 ----- */
   applyHook(chapterId: string, index: number): Promise<boolean>
@@ -362,6 +406,19 @@ interface State {
   /** v4.2：本会话忽略的 lint 项（key = rule#chapter#character） */
   dismissedLint: string[]
   dismissLintFinding(key: string): void
+  /* ----- v4.3：自动质检 ----- */
+  /** 生成完成后自动执行：本地 lint + 全书一致性审计 */
+  runAutoQuality(): Promise<void>
+  /** 关闭自动质检结果面板 */
+  dismissAutoQuality(): void
+  /** 把自动质检发现的问题打包成改稿计划；「执行计划」开启时自动批准并执行 */
+  createQualityRevision(): Promise<string | null>
+  /** v4.3：成稿体检的「一键修复」——打包问题章节并立即批准执行改稿 */
+  createAndRunQualityRevision(): Promise<string | null>
+  /** v4.3：切换执行计划开关（开启后自动改写，关闭则生成待确认计划） */
+  setAutoRunPlan(on: boolean): void
+  /** v4.3：记录/清除自动质检触发的改稿计划（生成中心展示进度用） */
+  setAutoRevisionPlanId(id: string | null): void
   /** v4.2：更新单条审计问题状态（返回同步后的整本书） */
   setAuditIssueStatus(issueId: string, status: 'pending' | 'ignored' | 'resolved'): Promise<void>
   /** v4.2：把若干章节加入一个新的改稿计划，返回计划 id（无有效章节返回 null） */
@@ -387,16 +444,19 @@ interface State {
   generateOne(itemId: string): Promise<boolean>
   generateAll(): Promise<void>
   stopGenerate(): void
+  /** v4.3：一键成书完成后是否自动打开成品阅读页（仅「一句话开书」路径开启） */
+  autoReadOnFinish: boolean
+  setAutoReadOnFinish(on: boolean): void
   /** v2.3（R2）：流水线成功后，若生成章是当前打开章，重读正文刷新编辑器 */
   syncGeneratedChapter(fresh: Story, itemId: string): Promise<void>
-  exportBook(format: 'txt' | 'md' | 'epub'): Promise<void>
+  exportBook(format: 'txt' | 'md' | 'epub', options?: ExportOptions): Promise<void>
   /** v3.2：导出创作地图（故事圣经 + 三级大纲） */
   exportOutline(): Promise<void>
   genState: GenState
   refreshBooks(): Promise<void>
   createBook(title: string): Promise<void>
   openBook(id: string): Promise<void>
-  closeBook(): void
+  closeBook(options?: { skipAutoSync?: boolean }): Promise<void>
   /** 直接替换当前打开的 story（v2.6：WorldView 挂载/卸载/排除后由命令返回最新 story 写回） */
   setStory(story: Story | null): void
   selectChapter(id: string): Promise<void>
@@ -421,6 +481,77 @@ export interface GenState {
   currentTitle: string
   lastError: string | null
   stopRequested: boolean
+  /** v4.3：本轮开始时间（ms；0 = 还没开始，用于已用时/预计剩余） */
+  startedAt: number
+  /** v4.3：本轮新增字数（让用户看见一键成书的产出量） */
+  addedWords: number
+  /** v4.3：当前章自动重试提示（null = 无） */
+  retryNote: string | null
+  /** v4.3：本次生成后字数仍偏少的章节标题（质量兜底提示） */
+  shortChapters: string[]
+}
+
+/** v4.3：生成中心的空状态（避免各处以不同字段初始化漂移） */
+export const EMPTY_GEN_STATE: GenState = {
+  running: false,
+  total: 0,
+  done: 0,
+  currentTitle: '',
+  lastError: null,
+  stopRequested: false,
+  startedAt: 0,
+  addedWords: 0,
+  retryNote: null,
+  shortChapters: []
+}
+
+/** v4.3：开书时若上次没生成完，用待生成章数恢复「继续生成」入口 */
+function resumeGenState(pending: number): GenState {
+  return pending > 0 ? { ...EMPTY_GEN_STATE, total: pending } : { ...EMPTY_GEN_STATE }
+}
+
+/** 全书字数合计（统计本次生成新增字数） */
+function totalStoryWords(story: Story): number {
+  return story.volumes.reduce(
+    (n, v) => n + v.chapters.reduce((m, c) => m + (c.wordCount ?? 0), 0),
+    0
+  )
+}
+
+/**
+ * v4.3：需要生成正文的大纲项。
+ * 包含「还没有建章」以及「已建章但正文为空」两类——蓝图成书会预先建好空章，
+ * 只按 chapterId 是否缺失判断会误认为全书已完成。
+ */
+export function pendingOutlineItems(story: Story): OutlineItem[] {
+  const chapters = new Map(story.volumes.flatMap((v) => v.chapters).map((c) => [c.id, c]))
+  return story.outline.filter((o) => {
+    if (!o.chapterId) return true
+    const chapter = chapters.get(o.chapterId)
+    // 章节记录不存在或正文为空，都需要生成
+    return (chapter?.wordCount ?? 0) === 0
+  })
+}
+
+/** v4.3：自动质检结果（生成完成后自动跑本地 lint + 全书一致性审计） */
+export interface AutoQualityState {
+  running: boolean
+  phase: 'lint' | 'audit' | 'done'
+  lintCount: number
+  highLintCount: number
+  auditCount: number
+  topIssues: string[]
+  error: string | null
+  at: string
+}
+
+const LINT_RULE_LABEL: Record<string, string> = {
+  body_state: '身体状态前后不一致',
+  location_jump: '位置跳跃缺少交代',
+  dead_reappear: '已死亡角色再次出现',
+  possession_shift: '物品归属异常',
+  identity_drift: '身份信息漂移',
+  foreshadow_timeline: '伏笔时间线矛盾'
 }
 
 const wordCount = (text: string): number => {
@@ -439,6 +570,15 @@ const loadFontSize = (): number => {
   return n >= 14 && n <= 26 ? n : 17
 }
 
+/** v4.3：执行计划开关（默认关闭；仅用户显式开启后才自动改写） */
+const loadAutoRunPlan = (): boolean => localStorage.getItem('nw-auto-run-plan') === '1'
+
+/** v4.3：体检/质检创建的改稿计划固定指令（完成时据此回收审计问题、刷新 lint） */
+export const QUALITY_REVISION_INSTRUCTION = '修复自动质检发现的问题'
+
+/** v4.3：导航模式（默认普通模式，面向不想面对复杂功能列表的用户） */
+const loadUiMode = (): 'simple' | 'pro' => (localStorage.getItem('nw-ui-mode') === 'pro' ? 'pro' : 'simple')
+
 export const useStore = create<State>()((set, get) => ({
   theme: loadTheme(),
   books: [],
@@ -448,17 +588,20 @@ export const useStore = create<State>()((set, get) => ({
   content: '',
   savedContent: '',
   saving: false,
+  memoryBusy: false,
   lastSavedAt: null,
   titleDraft: '',
   view: 'shelf',
   focusMode: false,
   fontSize: loadFontSize(),
+  uiMode: loadUiMode(),
   config: null,
   aiMode: null,
   aiRunning: false,
   aiBuffer: '',
   aiError: null,
   aiTruncated: false,
+  aiPreview: null,
   cursorPos: 0,
   selStart: null,
   selEnd: null,
@@ -488,6 +631,7 @@ export const useStore = create<State>()((set, get) => ({
   budget: null,
   syncHint: null,
   autoArchiveMsg: null,
+  toast: null,
   backupSettings: null,
   backupReminderHidden: false,
   revisionPlans: [],
@@ -502,6 +646,9 @@ export const useStore = create<State>()((set, get) => ({
   lintError: null,
   lintReviewing: null,
   lintReviews: {},
+  autoQuality: null,
+  autoRunPlan: loadAutoRunPlan(),
+  autoRevisionPlanId: null,
 
   /* ----- v2.8：灵感模式（v2.9 多草稿） ----- */
   inspireDraft: null,
@@ -720,6 +867,25 @@ export const useStore = create<State>()((set, get) => ({
     set({ view, focusMode: false })
   },
 
+  showToast(msg) {
+    if (toastTimer) window.clearTimeout(toastTimer)
+    set({ toast: msg })
+    toastTimer = window.setTimeout(() => set({ toast: null }), 2600)
+  },
+
+  setAutoReadOnFinish(on) {
+    set({ autoReadOnFinish: on })
+  },
+
+  setUiMode(mode) {
+    try {
+      localStorage.setItem('nw-ui-mode', mode)
+    } catch {
+      /* 隐私模式写入失败不影响本次会话 */
+    }
+    set({ uiMode: mode })
+  },
+
   setFocusMode(on) {
     set({ focusMode: on })
   },
@@ -747,7 +913,7 @@ export const useStore = create<State>()((set, get) => ({
     set({ selStart: start, selEnd: end })
   },
 
-  async runAi(mode) {
+  async runAi(mode, instruction) {
     const s = get()
     if (s.aiRunning) return
     if (!s.config?.apiKey || !s.config.baseUrl) {
@@ -776,6 +942,7 @@ export const useStore = create<State>()((set, get) => ({
       aiBuffer: '',
       aiError: null,
       aiTruncated: false,
+      aiPreview: null,
       lastInjected: matched.map((c) => c.title),
       lastInjectedKb: kb.map((k) => k.title)
     })
@@ -795,6 +962,7 @@ export const useStore = create<State>()((set, get) => ({
           s.selStart !== null && s.selEnd !== null && s.selStart < s.selEnd
             ? s.content.slice(s.selStart, s.selEnd)
             : '',
+        instruction: instruction?.trim() || undefined,
         // v2.2：用量归账（usage.json）需要书籍与章节定位
         bookId: s.story.id,
         chapterIdx: currentChapterOrder(s.story, s.chapterId) || undefined
@@ -809,6 +977,24 @@ export const useStore = create<State>()((set, get) => ({
 
   stopAi() {
     if (currentReqId) window.api.aiAbort(currentReqId)
+  },
+
+  /** v4.3：采用候选——按生成前快照把选区替换为新文 */
+  applyAiPreview() {
+    const { aiPreview } = get()
+    if (!aiPreview) return
+    const { base, selStart, selEnd, text } = aiPreview
+    set({
+      content: base.slice(0, selStart) + text + base.slice(selEnd),
+      aiPreview: null,
+      cursorPos: selStart + text.length,
+      selStart: null,
+      selEnd: null
+    })
+  },
+
+  discardAiPreview() {
+    set({ aiPreview: null })
   },
 
   /* ----- 设定库 ----- */
@@ -1189,6 +1375,72 @@ export const useStore = create<State>()((set, get) => ({
     const next: Story = { ...story, hooks: { ...story.hooks, ...patch } }
     await saveStoryNow(next)
     set({ story: next })
+  },
+
+  /* ----- v4.4：记忆自动维护 ----- */
+
+  async refreshCurrentMemory(updateCharacters = true) {
+    const { story, chapterId, content, savedContent, aiRunning, genState, memoryBusy } = get()
+    if (!story || !chapterId || memoryBusy) return
+    if (aiRunning || genState.running) {
+      get().showToast('请先等待当前 AI 任务结束')
+      return
+    }
+    set({ memoryBusy: true })
+    try {
+      // 先落盘，保证摘要基于最新正文
+      if (content !== savedContent) await get().persist()
+      const fresh = await window.api.memoryRefreshChapter(story.id, chapterId, updateCharacters)
+      get().applyMemoryRefresh(fresh)
+      get().showToast(updateCharacters ? '本章记忆与人物状态已更新' : '本章记忆已更新')
+    } catch (e) {
+      const msg = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e)
+      get().showToast(`记忆更新失败：${msg}`)
+    } finally {
+      set({ memoryBusy: false })
+    }
+  },
+
+  async refreshVolumeMemory() {
+    const { story, memoryBusy, aiRunning, genState } = get()
+    if (!story || memoryBusy) return
+    if (aiRunning || genState.running) {
+      get().showToast('请先等待当前 AI 任务结束')
+      return
+    }
+    set({ memoryBusy: true })
+    try {
+      const fresh = await window.api.memoryRefreshVolumes(story.id)
+      get().applyMemoryRefresh(fresh)
+      get().showToast('卷摘要已更新，远层记忆已刷新')
+    } catch (e) {
+      const msg = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e)
+      get().showToast(`卷摘要更新失败：${msg}`)
+    } finally {
+      set({ memoryBusy: false })
+    }
+  },
+
+  applyMemoryRefresh(fresh) {
+    const cur = get().story
+    if (!cur || cur.id !== fresh.id) return
+    const summaries = new Map<string, string | undefined>()
+    for (const v of fresh.volumes) for (const c of v.chapters) summaries.set(c.id, c.summary)
+    set({
+      story: {
+        ...cur,
+        memory: fresh.memory,
+        characterStates: fresh.characterStates,
+        volumes: cur.volumes.map((v) => ({
+          ...v,
+          chapters: v.chapters.map((c) => {
+            if (!summaries.has(c.id)) return c
+            return { ...c, summary: summaries.get(c.id) }
+          })
+        }))
+      },
+      characterStates: fresh.characterStates
+    })
   },
 
   /* ----- v2：章末钩子挑选 ----- */
@@ -1893,7 +2145,8 @@ export const useStore = create<State>()((set, get) => ({
 
   /* ----- 逐章成书（章级流水线） ----- */
 
-  genState: { running: false, total: 0, done: 0, currentTitle: '', lastError: null, stopRequested: false },
+  genState: { ...EMPTY_GEN_STATE },
+  autoReadOnFinish: false,
 
   /**
    * v2.3（R2）：流水线成功后，若生成章就是当前打开章，重读正文刷新编辑器。
@@ -1958,37 +2211,112 @@ export const useStore = create<State>()((set, get) => ({
   async generateAll() {
     const { story } = get()
     if (!story) return
-    const missing = story.outline.filter((o) => !o.chapterId)
+    if (get().genState.running) return
+    const missing = pendingOutlineItems(story)
     if (!missing.length) return
     // 生成前先把未保存缓冲与挂起的大纲改动落盘
     await get().flushOutline()
     await get().persist()
+    let addedWords = 0
     set({
-      genState: { running: true, total: missing.length, done: 0, currentTitle: missing[0].title, lastError: null, stopRequested: false },
+      genState: {
+        running: true,
+        total: missing.length,
+        done: 0,
+        currentTitle: missing[0].title,
+        lastError: null,
+        stopRequested: false,
+        startedAt: Date.now(),
+        addedWords: 0,
+        retryNote: null,
+        shortChapters: []
+      },
       pipelineStage: null,
       pipelineLog: [],
       hookPickerVisible: false,
       hookPickerChapterId: null
     })
+    // v4.3：单章失败自动重试（最多 3 次，退避 1.2s / 2.4s）——
+    // 一次网络波动或模型超时不该让整本「一键成书」中断
+    const MAX_ATTEMPTS = 3
+    /** v4.3：质量兜底——记录补写后仍偏短的章节，完成后在生成中心提示复查 */
+    const shortChapters: string[] = []
     for (const item of missing) {
       if (get().genState.stopRequested) break
-      set({ genState: { ...get().genState, currentTitle: item.title } })
-      const res = await window.api.genChapter(story.id, item.id)
-      const gs = get().genState
+      set({ genState: { ...get().genState, currentTitle: item.title, retryNote: null } })
+      let res = await window.api.genChapter(story.id, item.id)
+      let attempt = 1
+      while (!res.ok && res.error !== 'STOPPED' && !get().genState.stopRequested && attempt < MAX_ATTEMPTS) {
+        set({
+          genState: {
+            ...get().genState,
+            retryNote: `「${item.title}」生成失败，正在第 ${attempt} 次重试…`
+          }
+        })
+        await new Promise((r) => window.setTimeout(r, 1200 * attempt))
+        res = await window.api.genChapter(story.id, item.id)
+        attempt += 1
+      }
       if (!res.ok) {
         if (res.error !== 'STOPPED') {
-          set({ genState: { ...gs, done: gs.done + 1, lastError: res.error ?? '生成失败' } })
-          break
+          set({
+            genState: {
+              ...get().genState,
+              running: false,
+              currentTitle: '',
+              lastError: res.error ?? '生成失败',
+              retryNote: null
+            }
+          })
+        } else {
+          set({ genState: { ...get().genState, retryNote: null } })
         }
         break
       }
+      const beforeWords = get().story ? totalStoryWords(get().story!) : 0
       if (res.story) await get().syncGeneratedChapter(res.story, item.id)
-      set({ genState: { ...get().genState, done: gs.done + 1 } })
+      const afterWords = get().story ? totalStoryWords(get().story!) : beforeWords
+      if (afterWords > beforeWords) addedWords += afterWords - beforeWords
+      // v4.3：流水线会先自动补写；补写后仍低于兜底线则记下来，完成后统一提示
+      const genChapterId = res.story?.outline.find((o) => o.id === item.id)?.chapterId
+      const genWords =
+        (genChapterId
+          ? res.story?.volumes.flatMap((v) => v.chapters).find((c) => c.id === genChapterId)?.wordCount
+          : 0) ?? 0
+      if (genWords > 0 && genWords < MIN_CHAPTER_WORDS) shortChapters.push(item.title)
+      set({
+        genState: {
+          ...get().genState,
+          done: get().genState.done + 1,
+          addedWords,
+          retryNote: null,
+          shortChapters: [...shortChapters]
+        }
+      })
     }
     const wasStopped = get().genState.stopRequested
-    set({ genState: { ...get().genState, running: false, currentTitle: '', stopRequested: false } })
+    set({
+      genState: {
+        ...get().genState,
+        running: false,
+        currentTitle: '',
+        stopRequested: false,
+        retryNote: null
+      }
+    })
     await get().refreshBooks()
-    void wasStopped
+    const storyNow = get().story
+    const allDone =
+      !wasStopped && !get().genState.lastError && !!storyNow && pendingOutlineItems(storyNow).length === 0
+    if (allDone) {
+      // v4.3：全书生成完成后自动进入质检（本地 lint + 一致性审计）
+      void get().runAutoQuality()
+      // v4.3：从「一句话开书」发起的一键成书，完成后直接打开成品阅读页
+      if (get().autoReadOnFinish) {
+        set({ autoReadOnFinish: false })
+        get().setView('read')
+      }
+    }
   },
 
   stopGenerate() {
@@ -1996,10 +2324,146 @@ export const useStore = create<State>()((set, get) => ({
     window.api.genStop()
   },
 
-  async exportBook(format) {
+  /* ----- v4.3：自动质检 ----- */
+
+  async runAutoQuality() {
+    const s = get()
+    if (!s.story || s.autoQuality?.running) return
+    const base: AutoQualityState = {
+      running: true,
+      phase: 'lint',
+      lintCount: 0,
+      highLintCount: 0,
+      auditCount: 0,
+      topIssues: [],
+      error: null,
+      at: new Date().toISOString()
+    }
+    set({ autoQuality: base })
+    try {
+      await get().lintBook()
+      const lint = get().lintFindings
+      const high = lint.filter((f) => (f.confidence ?? 0) >= 80)
+      const lintTop = high
+        .slice(0, 2)
+        .map((f) => `第 ${f.chapterIdx} 章：${LINT_RULE_LABEL[f.rule] ?? f.rule}`)
+      set({
+        autoQuality: {
+          ...base,
+          phase: 'audit',
+          lintCount: lint.length,
+          highLintCount: high.length,
+          topIssues: lintTop
+        }
+      })
+
+      const ok = await get().runAudit('whole')
+      if (!ok) {
+        set({
+          autoQuality: {
+            ...get().autoQuality!,
+            running: false,
+            phase: 'done',
+            error: get().auditError ?? '一致性检查已停止'
+          }
+        })
+        return
+      }
+
+      const audit = (get().story?.audit?.issues ?? []).filter((i) => (i.status ?? 'pending') === 'pending')
+      const auditTop = audit.slice(0, 2).map((i) => i.description)
+      set({
+        autoQuality: {
+          ...get().autoQuality!,
+          running: false,
+          phase: 'done',
+          auditCount: audit.length,
+          topIssues: [...lintTop, ...auditTop].slice(0, 3),
+          at: new Date().toISOString()
+        }
+      })
+
+      // v4.3：执行计划开启且有可疑项时，质检结束后自动创建并执行改稿（真正无人值守）
+      const issueCount = high.length + audit.length
+      if (get().autoRunPlan && issueCount > 0) {
+        const planId = await get().createQualityRevision()
+        if (planId) set({ autoRevisionPlanId: planId })
+      }
+    } catch (e) {
+      set({
+        autoQuality: {
+          ...get().autoQuality!,
+          running: false,
+          phase: 'done',
+          error: e instanceof Error ? e.message : String(e)
+        }
+      })
+    }
+  },
+
+  dismissAutoQuality() {
+    set({ autoQuality: null })
+  },
+
+  setAutoRevisionPlanId(id) {
+    set({ autoRevisionPlanId: id })
+  },
+
+  async createQualityRevision() {
+    const s = get()
+    if (!s.story) return null
+    const byIndex = new Map(s.story.volumes.flatMap((v) => v.chapters).map((c, i) => [i + 1, c.id]))
+    const ids = new Set<string>()
+    const notes: Record<string, string> = {}
+    for (const f of s.lintFindings) {
+      if ((f.confidence ?? 0) < 80) continue
+      if (s.dismissedLint.includes(lintKey(f))) continue
+      const id = byIndex.get(f.chapterIdx)
+      if (!id) continue
+      ids.add(id)
+      notes[id] = notes[id] ?? `第 ${f.chapterIdx} 章：${LINT_RULE_LABEL[f.rule] ?? f.rule}`
+    }
+    for (const issue of s.story.audit?.issues ?? []) {
+      if ((issue.status ?? 'pending') !== 'pending') continue
+      for (const id of issue.chapterIds ?? []) {
+        ids.add(id)
+        notes[id] = notes[id] ?? issue.description
+      }
+    }
+    if (!ids.size) return null
+    const planId = await get().createRevisionFromChapters([...ids], QUALITY_REVISION_INSTRUCTION, notes)
+    // v4.3：执行计划开启时，自动批准全部条目并立即执行（关闭则保持待确认计划）
+    if (planId && get().autoRunPlan) {
+      await get().approveAllRevisionItems(planId)
+      get().runRevision(planId)
+    }
+    return planId
+  },
+
+  setAutoRunPlan(on) {
+    try {
+      localStorage.setItem('nw-auto-run-plan', on ? '1' : '0')
+    } catch {
+      /* 隐私模式写入失败不影响本次会话 */
+    }
+    set({ autoRunPlan: on })
+  },
+
+  /** v4.3：成稿体检「一键修复」——不依赖用户是否开启自动执行，直接批准并跑改稿 */
+  async createAndRunQualityRevision() {
+    const planId = await get().createQualityRevision()
+    if (!planId) return null
+    if (!get().autoRunPlan) {
+      await get().approveAllRevisionItems(planId)
+      get().runRevision(planId)
+    }
+    return planId
+  },
+
+  async exportBook(format, options) {
     const { story } = get()
     if (!story) return
-    const res = await window.api.exportBook(story.id, format)
+    const res = await window.api.exportBook(story.id, format, options)
     if (res.ok && res.path) {
       window.alert(`✅ 已导出到：\n${res.path}`)
     } else if (res.error && res.error !== '已取消') {
@@ -2044,6 +2508,11 @@ export const useStore = create<State>()((set, get) => ({
     const story = await window.api.loadBook(id)
     const first = story.volumes[0]?.chapters[0]
     const content = first ? await window.api.loadChapter(id, first.id) : ''
+    // v4.3：上次没写完的书，打开时恢复「继续生成」入口（一件成书可跨重启续跑）
+    const pendingCount = pendingOutlineItems(story).length
+    const completedCount = Math.max(0, story.outline.length - pendingCount)
+    const resumedGenState =
+      pendingCount > 0 && completedCount > 0 ? resumeGenState(pendingCount) : { ...EMPTY_GEN_STATE }
     set({
       story,
       chapterId: first?.id ?? null,
@@ -2059,7 +2528,15 @@ export const useStore = create<State>()((set, get) => ({
       // v2.9.4：切书重置光标与选区（沿用 selectChapter 的约定，防选区偏移带到新书）
       cursorPos: 0,
       selStart: null,
-      selEnd: null
+      selEnd: null,
+      // v4.3：切书重置生成中心；本书若还有没写完的章节，恢复「继续生成」入口
+      genState: resumedGenState,
+      autoReadOnFinish: false,
+      pipelineStage: null,
+      autoQuality: null,
+      autoRevisionPlanId: null,
+      aiPreview: null,
+      aiBuffer: ''
     })
     // 非关键数据载入失败不阻塞开书（此前 await，人物状态接口失败会让 openBook 整体 reject）
     void get().loadCharacterStates().catch(() => {})
@@ -2074,7 +2551,7 @@ export const useStore = create<State>()((set, get) => ({
     set({ story })
   },
 
-  async closeBook() {
+  async closeBook(options) {
     // v2.9.3：合书前中止全部后台任务（同 openBook）
     abortAllBackground()
     await get().flushOutline()
@@ -2106,6 +2583,7 @@ export const useStore = create<State>()((set, get) => ({
   budget: null,
   syncHint: null,
   autoArchiveMsg: null,
+      toast: null,
       revisionPlans: [],
       activeRevisionId: null,
       revisionAnalyzing: false,
@@ -2117,9 +2595,40 @@ export const useStore = create<State>()((set, get) => ({
       lintRunning: false,
       lintError: null,
       lintReviewing: null,
-      lintReviews: {}
+      lintReviews: {},
+      genState: { ...EMPTY_GEN_STATE },
+      autoReadOnFinish: false,
+      pipelineStage: null,
+      autoQuality: null,
+      autoRevisionPlanId: null,
+      aiPreview: null,
+      aiBuffer: ''
     })
     await get().refreshBooks()
+    // v4.4：关书后自动同步（开启 WebDAV 自动同步时）。延迟 2 秒，
+    // 给「关书后立刻打开另一本」留出取消窗口；任何书籍/AI 任务开始都会跳过。
+    if (!options?.skipAutoSync) {
+      void (async () => {
+        await new Promise((r) => setTimeout(r, 2000))
+        const st = get()
+        if (st.story || st.aiRunning || st.genState.running) return
+        try {
+          const wd = await window.api.webdavConfigGet()
+          if (!wd.enabled || !wd.url.trim()) return
+          const r = await window.api.webdavSync()
+          await get().refreshBooks()
+          const changed = r.uploaded + r.downloaded + r.conflicts
+          if (changed > 0) {
+            get().showToast(`WebDAV 自动同步：上传 ${r.uploaded}，下载 ${r.downloaded}`)
+          }
+          if (r.errors.length > 0) {
+            get().showToast(`WebDAV 自动同步有 ${r.errors.length} 项失败，请到设置页查看`)
+          }
+        } catch {
+          // 关书自动同步失败静默，不打断用户
+        }
+      })()
+    }
   },
 
   async selectChapter(id) {
@@ -2142,7 +2651,9 @@ export const useStore = create<State>()((set, get) => ({
       // v2.9.2：切章重置光标与选区（否则上一章的选区偏移会带到新章，润色/扩写会替换错区间）
       cursorPos: 0,
       selStart: null,
-      selEnd: null
+      selEnd: null,
+      // v4.3：待确认的改写候选属于上一章，切章即丢弃
+      aiPreview: null
     })
   },
 
@@ -2273,6 +2784,32 @@ export const useStore = create<State>()((set, get) => ({
 /** 落盘队列：所有 persist() 串行执行，避免「保存飞行中丢弃本次请求」导致的丢字 */
 let persistQueue: Promise<void> = Promise.resolve()
 
+/* ---------- v4.4：保存后 30 秒防抖上传（仅上传，不下载） ---------- */
+
+let webdavUploadTimer: number | null = null
+
+/**
+ * 每次落盘成功后重置 30 秒计时；静置期满仍打开着书、且没有 AI 任务时，
+ * 只把本地较新的书推到远端。远端有未拉取改动时后端会跳过，不会覆盖。
+ */
+function scheduleWebdavUpload(): void {
+  if (webdavUploadTimer !== null) window.clearTimeout(webdavUploadTimer)
+  webdavUploadTimer = window.setTimeout(() => {
+    webdavUploadTimer = null
+    void (async () => {
+      const st = useStore.getState()
+      if (!st.story || st.aiRunning || st.genState.running) return
+      try {
+        const wd = await window.api.webdavConfigGet()
+        if (!wd.enabled || !wd.url.trim()) return
+        await window.api.webdavSyncUploadOnly()
+      } catch {
+        // 静默；需要看错误时用设置页的「立即同步」
+      }
+    })()
+  }, 30000)
+}
+
 /* ---------- v2.9.6：大纲保存（防抖 + 串行） ---------- */
 
 /**
@@ -2323,6 +2860,52 @@ async function saveStoryNow(next: Story): Promise<void> {
   return run
 }
 
+/* ----- v4.4：自动记忆维护（书级开关 autoMemory，默认关闭） -----
+ * 保存后静置 45s 再刷新，避免每敲一句就调用模型；
+ * 同一章再次刷新需新增 300 字以上，且 10 分钟内不重复。 */
+const MEMORY_AUTO_IDLE_MS = 45_000
+const MEMORY_AUTO_MIN_CHARS = 300
+let memoryAutoTimer: number | null = null
+let memoryAutoLast: { bookId: string; chapterId: string; at: number; length: number } | null = null
+
+function scheduleAutoMemory(bookId: string, chapterId: string, length: number): void {
+  const story = useStore.getState().story
+  if (!story || story.id !== bookId || !story.pipeline?.autoMemory) return
+  if (length < MEMORY_AUTO_MIN_CHARS) return
+  if (
+    memoryAutoLast &&
+    memoryAutoLast.bookId === bookId &&
+    memoryAutoLast.chapterId === chapterId &&
+    Math.abs(length - memoryAutoLast.length) < MEMORY_AUTO_MIN_CHARS &&
+    Date.now() - memoryAutoLast.at < 10 * 60_000
+  ) {
+    return
+  }
+  if (memoryAutoTimer) window.clearTimeout(memoryAutoTimer)
+  memoryAutoTimer = window.setTimeout(() => {
+    memoryAutoTimer = null
+    void runAutoMemory(bookId, chapterId)
+  }, MEMORY_AUTO_IDLE_MS)
+}
+
+async function runAutoMemory(bookId: string, chapterId: string): Promise<void> {
+  const s = useStore.getState()
+  if (!s.story || s.story.id !== bookId || !s.story.pipeline?.autoMemory) return
+  if (s.chapterId !== chapterId || s.saving || s.memoryBusy) return
+  if (s.aiRunning || s.genState.running) return
+  if (s.content !== s.savedContent || s.content.length < MEMORY_AUTO_MIN_CHARS) return
+  useStore.setState({ memoryBusy: true })
+  try {
+    const fresh = await window.api.memoryRefreshChapter(bookId, chapterId, false)
+    useStore.getState().applyMemoryRefresh(fresh)
+    memoryAutoLast = { bookId, chapterId, at: Date.now(), length: s.content.length }
+  } catch {
+    // 自动维护失败保持静默，不打扰写作；下次保存再试
+  } finally {
+    useStore.setState({ memoryBusy: false })
+  }
+}
+
 /** 单次落盘（队列内执行）：按入队时的快照落盘，回写时若视图仍是该章则更新 savedContent */
 async function doPersist(snap: { bookId: string; chapterId: string; content: string; savedContent: string }): Promise<void> {
   const { bookId, chapterId, content } = snap
@@ -2330,6 +2913,8 @@ async function doPersist(snap: { bookId: string; chapterId: string; content: str
   useStore.setState({ saving: true })
   try {
     const { wordCount, savedAt } = await window.api.saveChapter(bookId, chapterId, content)
+    // v4.4：保存成功后安排防抖上传
+    scheduleWebdavUpload()
     const current = useStore.getState()
     // 期间切了书：丢弃这次回写（正文已落盘到原书目录，不应污染新书状态）
     if (!current.story || current.story.id !== bookId) return
@@ -2352,6 +2937,8 @@ async function doPersist(snap: { bookId: string; chapterId: string; content: str
       // lastSavedAt 同理：视图已切到别的章时不冒充「该章已保存」
       lastSavedAt: view.chapterId === chapterId && view.content === content ? savedAt : view.lastSavedAt
     })
+    // v4.4：自动记忆维护（有开关且内容足够长时，静置后后台刷新）
+    scheduleAutoMemory(bookId, chapterId, content.length)
   } finally {
     useStore.setState({ saving: false })
   }
@@ -2384,6 +2971,9 @@ function abortAllBackground(): void {
 /* ---------- AI 流式接线（模块级单例监听） ---------- */
 
 let currentReqId: string | null = null
+
+/** v4.3：全局轻提示的自动消失定时器 */
+let toastTimer: number | null = null
 
 /**
  * v2.9.2：AI 生成上下文（归属 + 原文快照 + 选区）。
@@ -2444,17 +3034,14 @@ function applyDelta(delta: string): void {
   const patch: Partial<State> = { aiBuffer: buffer }
   const replacing = !!aiCtx && aiCtx.selStart !== null && aiCtx.selEnd !== null && s.aiMode !== 'continue'
 
-  if (replacing) {
-    // 润色/扩写：始终以「生成前的原文快照」重算选区替换。
-    // 原实现用已被上一帧改写的 s.content 再切 selEnd，尾部起点偏移 → 吞字 + 重复（必现）
-    const base = aiCtx!.base
-    patch.content = base.slice(0, aiCtx!.selStart!) + buffer + base.slice(aiCtx!.selEnd!)
-  } else {
+  if (!replacing) {
     // 续写/无选区：插在光标处，光标随之前移
     const pos = s.cursorPos
     patch.content = s.content.slice(0, pos) + delta + s.content.slice(pos)
     patch.cursorPos = pos + delta.length
   }
+  // v4.3：润色/扩写在生成期间只更新 aiBuffer 做预览，不直接改正文；
+  // 完成后由 AiPanel 展示 diff，用户点「采用」才写回（避免边写边改、无法回退）
   useStore.setState(patch)
 }
 
@@ -2466,14 +3053,31 @@ tauriApi.onAiChunk((id, delta) => {
 tauriApi.onAiDone((id, error, finishReason) => {
   if (id !== currentReqId) return
   currentReqId = null
-  aiCtx = null
+  const s = useStore.getState()
   const stopped = error === 'STOPPED'
+  const ctx = aiCtx
+  aiCtx = null
+  // v4.3：选区改写（润色/扩写）生成完成后转成待确认的 diff 预览
+  const selMode = s.aiMode === 'polish' || s.aiMode === 'expand'
+  const canPreview =
+    !stopped && !error && selMode && !!ctx &&
+    ctx!.selStart !== null && ctx!.selEnd !== null && s.aiBuffer.trim().length > 0
+  const preview: AiPreview | null = canPreview
+    ? {
+        mode: s.aiMode!,
+        text: s.aiBuffer,
+        base: ctx!.base,
+        selStart: ctx!.selStart!,
+        selEnd: ctx!.selEnd!
+      }
+    : null
   useStore.setState({
     aiRunning: false,
     aiError: stopped ? null : error,
     aiBuffer: '',
     // v3.0：输出被截断时提示"可再点一次"（已插入的部分保留，再点续写会接着写）
-    aiTruncated: !stopped && !error && finishReason === 'length'
+    aiTruncated: preview ? false : !stopped && !error && finishReason === 'length',
+    aiPreview: preview
   })
 })
 
@@ -2607,17 +3211,33 @@ tauriApi.onRevisionDone((e) => {
   if (e.planId !== s.activeRevisionId) return
   const finish = async () => {
     // 执行完成后重载计划列表（条目状态已在 Rust 侧落盘）与书籍元数据（章节已改写）
+    let qualityPlan = false
     if (s.story) {
       try {
         // v3.0：整本刷新前先 flush 大纲防抖，避免改稿完成后的 loadBook 覆盖刚编辑的大纲
         await s.flushOutline()
         const plans = await window.api.listRevisions(s.story.id)
-        const fresh = await window.api.loadBook(s.story.id)
+        const plan = plans.find((p) => p.id === e.planId)
+        let fresh = await window.api.loadBook(s.story.id)
+        // v4.3：体检/质检触发的改稿完成后，把被改写章节上的审计问题标记为已解决，
+        // 避免下次体检对同一批问题反复报错、反复创建改稿计划
+        if (plan?.instruction === QUALITY_REVISION_INSTRUCTION) {
+          qualityPlan = true
+          const revised = new Set(plan.items.filter((i) => i.state === 'executed').map((i) => i.chapterId))
+          const ids = (fresh.audit?.issues ?? [])
+            .filter((i) => (i.status ?? 'pending') === 'pending')
+            .filter((i) => (i.chapterIds ?? []).some((id) => revised.has(id)))
+            .map((i) => i.id)
+            .filter((id): id is string => !!id)
+          for (const id of ids) fresh = await window.api.setAuditIssueStatus(fresh.id, id, 'resolved')
+        }
         useStore.setState({ revisionPlans: plans, story: fresh })
       } catch {
         /* 重载失败保持旧数据，用户可手动刷新 */
       }
     }
+    // v4.3：体检计划执行完后重跑本地筛查，让体检页的章节清单反映改写后的状态（零模型调用）
+    if (qualityPlan) void useStore.getState().lintBook()
     useStore.setState({ revisionRunning: false, revisionProgress: null })
     // v2.9.8：截断跳过的章保持"已批准"可重试，告知用户
     const skipped = e.skippedTruncated ?? 0

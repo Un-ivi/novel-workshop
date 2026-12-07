@@ -155,7 +155,7 @@ export default function ForeshadowView() {
 
   if (!story) {
     return (
-      <div className="mx-auto max-w-5xl px-10 py-8">
+      <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
         <ViewHeader title="伏笔登记表" desc="埋下的每一条线，都该有回收的那一天" />
         <div className="animate-scale rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-12 text-center">
           <p className="text-4xl">🕸️</p>
@@ -181,7 +181,7 @@ export default function ForeshadowView() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="伏笔登记表" desc={`《${story.title}》· 埋下的每一条线，都该有回收的那一天`}>
         <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-medium text-[var(--accent)]">
           {items.length} 条伏笔

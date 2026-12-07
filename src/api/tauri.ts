@@ -35,6 +35,10 @@ import type {
   InspirationProgressEvent,
   LintFinding,
   LlmConfig,
+  ManuscriptImportResult,
+  MemoryErrorEvent,
+  MemoryProgressEvent,
+  ManuscriptPreview,
   PerfResult,
   PipelineStageEvent,
   RevisionDoneEvent,
@@ -53,6 +57,9 @@ import type {
   TrashChapter,
   UsageSummary,
   BudgetOverview,
+  WebdavConfig,
+  WebdavProgressEvent,
+  WebdavSyncSummary,
   WorldEntry,
   WorldEntryConflict,
   WorldMeta,
@@ -70,26 +77,69 @@ function on<T>(event: string, handler: (payload: T) => void): () => void {
   }
 }
 
+/* ----- v4.3：Android SAF（content://）桥接 ----- */
+/** 供 UI 隐藏桌面专属功能（如更改数据目录需要目录选择器） */
+export const IS_ANDROID = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)
+
+const SAF_URI_PREFIX = 'content://'
+const isSafUri = (p: string) => p.startsWith(SAF_URI_PREFIX)
+
+/** Android 的系统文件选择器返回 content:// URI：先复制到应用临时目录，再交给导入命令 */
+export async function importablePath(path: string): Promise<string> {
+  return isSafUri(path) ? await invoke<string>('saf_import_temp', { uri: path }) : path
+}
+
+type SaveLikeResult = { ok: boolean; path?: string; error?: string }
+
+/**
+ * 导出落盘：桌面直接把用户选择的位置交给导出命令；
+ * Android SAF 则先写应用临时文件，成功后复制到 content:// 目标位置。
+ */
+async function exportToPicked(
+  picked: string,
+  fileName: string,
+  run: (target: string) => Promise<SaveLikeResult>
+): Promise<SaveLikeResult> {
+  if (!isSafUri(picked)) return run(picked)
+  let tmp: string | null = null
+  try {
+    tmp = await invoke<string>('saf_export_temp', { fileName })
+    const r = await run(tmp)
+    if (!r.ok) {
+      await invoke('saf_cleanup_temp', { path: tmp }).catch(() => {})
+      return r
+    }
+    await invoke('saf_publish_temp', { uri: picked, src: tmp })
+    // 对用户显示文件名，不显示 content:// URI
+    return { ...r, ok: true, path: fileName }
+  } catch (e) {
+    if (tmp) await invoke('saf_cleanup_temp', { path: tmp }).catch(() => {})
+    return { ok: false, error: String(e) }
+  }
+}
+
 const api: Api = {
   /** v2.10：通用事件监听（app://sync-hint / app://auto-archived 等） */
   onEvent: <T>(event: string, handler: (payload: T) => void) => on<T>(event, handler),
   /* ----- v2.6：整书备份/导出归档 ----- */
   exportArchive: async (bookId, includeVersions) => {
-    const path = await save({
+    const picked = await save({
       title: '导出整书备份',
       defaultPath: '整书备份.nwarc',
       filters: [{ name: '小说工坊归档', extensions: ['nwarc'] }]
     })
-    if (!path) return { ok: false, error: '已取消' }
-    try {
-      return await invoke<{ ok: boolean; path?: string; error?: string }>('export_archive', {
-        bookId,
-        includeVersions,
-        path
-      })
-    } catch (e) {
-      return { ok: false, error: String(e) }
-    }
+    if (!picked) return { ok: false, error: '已取消' }
+    return exportToPicked(picked, '整书备份.nwarc', async (path) => {
+      try {
+        return await invoke<{ ok: boolean; path?: string; error?: string }>('export_archive', {
+          bookId,
+          includeVersions,
+          path
+        })
+      } catch (e) {
+        return { ok: false, error: String(e) }
+      }
+    })
   },
   archiveCheck: (path) => invoke<ArchiveCheckResult>('archive_check', { path }),
   importArchive: (path, mode, newTitle) =>
@@ -100,11 +150,24 @@ const api: Api = {
       multiple: false,
       filters: [{ name: '小说工坊归档', extensions: ['nwarc'] }]
     })
-    return typeof r === 'string' ? r : null
+    return typeof r === 'string' ? await importablePath(r) : null
   },
   onArchiveProgress: (listener) => on<ArchiveProgressEvent>('archive://progress', listener),
   onArchiveDone: (listener) => on<string>('archive://done', listener),
   onArchiveError: (listener) => on<string>('archive://error', listener),
+
+  /* ----- v4.3：存量书稿导入（txt/md） ----- */
+  pickManuscriptFile: async () => {
+    const r = await open({
+      title: '选择要导入的书稿',
+      multiple: false,
+      filters: [{ name: '文本 / Markdown', extensions: ['txt', 'md', 'markdown'] }]
+    })
+    return typeof r === 'string' ? await importablePath(r) : null
+  },
+  manuscriptPreview: (path) => invoke<ManuscriptPreview>('manuscript_preview', { path }),
+  importManuscript: (path, title) =>
+    invoke<ManuscriptImportResult>('import_manuscript', { path, title: title ?? null }),
 
   /* ----- v2.6：多书世界观共享 ----- */
   worldList: () => invoke<WorldSummary[]>('world_list'),
@@ -126,18 +189,21 @@ const api: Api = {
   worldSync: (bookId, worldId) => invoke<WorldSyncReport>('world_sync', { bookId, worldId }),
   // v4.0.1（R-09）：世界观独立导入/导出（JSON 包）
   worldExport: async (worldId, worldName) => {
-    const path = await save({
+    const fileName = `${worldName || '世界观'}.nwworld.json`
+    const picked = await save({
       title: '导出世界观',
-      defaultPath: `${worldName || '世界观'}.nwworld.json`,
+      defaultPath: fileName,
       filters: [{ name: '世界观 JSON', extensions: ['json'] }]
     })
-    if (!path) return { ok: false, error: '已取消' }
-    try {
-      await invoke('world_export', { worldId, path })
-      return { ok: true, path }
-    } catch (e) {
-      return { ok: false, error: String(e) }
-    }
+    if (!picked) return { ok: false, error: '已取消' }
+    return exportToPicked(picked, fileName, async (path) => {
+      try {
+        await invoke('world_export', { worldId, path })
+        return { ok: true, path }
+      } catch (e) {
+        return { ok: false, error: String(e) }
+      }
+    })
   },
   worldImport: async () => {
     const r = await open({
@@ -147,7 +213,7 @@ const api: Api = {
     })
     if (typeof r !== 'string') return { ok: false, error: '已取消' }
     try {
-      const meta = await invoke<WorldMeta>('world_import', { path: r })
+      const meta = await invoke<WorldMeta>('world_import', { path: await importablePath(r) })
       return { ok: true, meta }
     } catch (e) {
       return { ok: false, error: String(e) }
@@ -179,7 +245,7 @@ const api: Api = {
       multiple: false,
       filters: [{ name: '图片', extensions: ['png', 'jpg', 'jpeg', 'webp'] }]
     })
-    return typeof r === 'string' ? r : null
+    return typeof r === 'string' ? await importablePath(r) : null
   },
 
   /* ----- 书籍与章节 ----- */
@@ -221,44 +287,54 @@ const api: Api = {
   genStop: () => {
     void invoke('pipeline_abort')
   },
-  exportBook: async (bookId, format) => {
+  exportBook: async (bookId, format, options) => {
     // 先弹保存对话框拿路径（Tauri dialog 插件），再由 Rust 写文件
     const filters =
       format === 'epub'
         ? [{ name: 'EPUB 电子书', extensions: ['epub'] }]
         : [{ name: format === 'md' ? 'Markdown' : '文本', extensions: [format] }]
-    const path = await save({
+    const picked = await save({
       title: '导出作品',
       defaultPath: `作品.${format}`,
       filters
     })
-    if (!path) return { ok: false, error: '已取消' }
-    try {
-      if (format === 'epub') {
-        return await invoke<{ ok: boolean; path?: string; error?: string }>('export_epub', { bookId, path })
+    if (!picked) return { ok: false, error: '已取消' }
+    return exportToPicked(picked, `作品.${format}`, async (path) => {
+      try {
+        if (format === 'epub') {
+          return await invoke<{ ok: boolean; path?: string; error?: string }>('export_epub_advanced', {
+            bookId,
+            path,
+            options: options ?? null
+          })
+        }
+        return await invoke<{ ok: boolean; path?: string; error?: string }>('export_book_advanced', {
+          bookId,
+          path,
+          format,
+          options: options ?? null
+        })
+      } catch (e) {
+        return { ok: false, error: String(e) }
       }
-      return await invoke<{ ok: boolean; path?: string; error?: string }>('export_book', {
-        bookId,
-        path,
-        format
-      })
-    } catch (e) {
-      return { ok: false, error: String(e) }
-    }
+    })
   },
 
   exportOutline: async (bookId, bookTitle) => {
-    const path = await save({
+    const fileName = `${bookTitle || '作品'}-创作地图.md`
+    const picked = await save({
       title: '导出创作地图',
-      defaultPath: `${bookTitle || '作品'}-创作地图.md`,
+      defaultPath: fileName,
       filters: [{ name: 'Markdown', extensions: ['md'] }]
     })
-    if (!path) return { ok: false, error: '已取消' }
-    try {
-      return await invoke<{ ok: boolean; path?: string; error?: string }>('export_outline', { bookId, path })
-    } catch (e) {
-      return { ok: false, error: String(e) }
-    }
+    if (!picked) return { ok: false, error: '已取消' }
+    return exportToPicked(picked, fileName, async (path) => {
+      try {
+        return await invoke<{ ok: boolean; path?: string; error?: string }>('export_outline', { bookId, path })
+      } catch (e) {
+        return { ok: false, error: String(e) }
+      }
+    })
   },
 
   /* ----- 伏笔登记表 ----- */  // v2.3（R1）：Rust 命令参数为 order_no → Tauri 自动映射 camelCase 键是 orderNo；
@@ -278,6 +354,24 @@ const api: Api = {
   memoryGet: (bookId, chapterId) => invoke<StoryMemory>('memory_get', { bookId, chapterId }),
   memoryUpdate: (bookId, chapterId, layer, text) =>
     invoke<Story>('memory_update', { bookId, chapterId, layer, text }),
+  // v4.4：记忆自动维护
+  memoryRefreshChapter: (bookId, chapterId, updateCharacters = true) =>
+    invoke<Story>('memory_refresh_chapter', { bookId, chapterId, updateCharacters }),
+  memoryRefreshMissing: (bookId) => invoke<Story>('memory_refresh_missing', { bookId }),
+  memoryRefreshVolumes: (bookId) => invoke<Story>('memory_refresh_volumes', { bookId }),
+  memoryRefreshAbort: () => {
+    void invoke('memory_refresh_abort')
+  },
+  onMemoryProgress: (listener) => on<MemoryProgressEvent>('memory://progress', listener),
+  onMemoryError: (listener) => on<MemoryErrorEvent>('memory://error', listener),
+
+  // v4.4：WebDAV 同步
+  webdavConfigGet: () => invoke<WebdavConfig>('webdav_config_get'),
+  webdavConfigSave: (config) => invoke<WebdavConfig>('webdav_config_save', { config }),
+  webdavTest: (url, username, password) => invoke<string>('webdav_test', { url, username, password }),
+  webdavSync: () => invoke<WebdavSyncSummary>('webdav_sync'),
+  webdavSyncUploadOnly: () => invoke<WebdavSyncSummary>('webdav_sync_upload'),
+  onWebdavProgress: (listener) => on<WebdavProgressEvent>('webdav://progress', listener),
 
   /* ----- 章末钩子挑选卡（v2.1） ----- */
   setChapterHook: (bookId, chapterIdx, hook) =>
@@ -344,7 +438,8 @@ const api: Api = {
     void invoke('analysis_abort')
   },
   onAnalysisProgress: (listener) => on<AnalysisProgressEvent>('analysis://progress', listener),
-  readTextFile: (path) => invoke<string>('analysis_read_txt', { path }),
+  readTextFile: async (path) =>
+    invoke<string>('analysis_read_txt', { path: await importablePath(path) }),
 
   /* ----- v2.4：拆书风格卡 / 每日写作目标 ----- */
   listStylecards: (bookId) => invoke<StyleCard[]>('list_stylecards', { bookId }),

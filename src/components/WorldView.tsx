@@ -255,7 +255,7 @@ export default function WorldView() {
   const derivedIds = new Set((story?.cards ?? []).map((c) => c.derivedFrom).filter(Boolean) as string[])
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="共享世界观" desc="多个作品共用一套世界观设定；引用只读，派生可改">
         {story && (
           <span className="rounded-xl border border-[var(--border)] bg-[var(--panel)] px-3 py-1.5 text-xs text-[var(--dim)]">

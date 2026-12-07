@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useStore } from '../store'
+import { useStore, pendingOutlineItems } from '../store'
 import { Icon, ViewHeader } from './Common'
 import PipelinePanel from './PipelinePanel'
 import { tensionCurve } from '../shared/algorithms'
@@ -254,7 +254,7 @@ function OutlineSection() {
 
   const hasKey = !!config?.apiKey
   const outline = story?.outline ?? []
-  const missing = outline.filter((o) => !o.chapterId).length
+  const missing = story ? pendingOutlineItems(story).length : 0
   const hasContent = outline.some((o) => o.chapterId)
   // 节拍器：每章期望张力（确定性计算，已有 target 优先）
   const curve = story ? tensionCurve(outline.map((o) => o.tensionTarget), story.tension.beatProfile) : []
@@ -669,7 +669,7 @@ export default function OutlineView() {
 
   if (!story) {
     return (
-      <div className="mx-auto max-w-5xl px-10 py-8">
+      <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
         <ViewHeader title="灵感 · 大纲" desc="从一句话的想法，到一本完整的书" />
         <div className="animate-scale rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-12 text-center">
           <p className="text-4xl">🗂️</p>
@@ -684,7 +684,7 @@ export default function OutlineView() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="灵感 · 大纲" desc={`《${story.title}》· 你是导演，AI 是编剧——每一环都可改可弃`}>
         <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-medium text-[var(--accent)]">
           {story.outline.length ? `${story.outline.length} 章大纲` : '待构思'}

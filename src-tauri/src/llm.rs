@@ -40,6 +40,8 @@ pub fn config_path_from(data_dir: &std::path::Path) -> std::path::PathBuf {
 
 use base64::Engine as _;
 const DPAPI_PREFIX: &str = "dpapi:";
+/// v4.3：Android Keystore 密文前缀（AES-256-GCM）
+const KEYSTORE_PREFIX: &str = "ks:";
 
 #[cfg(windows)]
 fn dpapi_protect(plain: &str) -> Result<Vec<u8>, String> {
@@ -100,9 +102,10 @@ fn dpapi_unprotect(blob: &[u8]) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "DPAPI 解密结果非法 UTF-8".into())
 }
 
-/// 加密单个 API Key：空串/已加密原样返回；非 Windows 平台保持明文（本应用仅发布 Windows）。
+/// 加密单个 API Key：空串/已加密原样返回。
+/// Windows 用 DPAPI；Android 用系统 Keystore；其他平台保持明文。
 pub fn encrypt_secret(plain: &str) -> Result<String, String> {
-    if plain.is_empty() || plain.starts_with(DPAPI_PREFIX) {
+    if plain.is_empty() || plain.starts_with(DPAPI_PREFIX) || plain.starts_with(KEYSTORE_PREFIX) {
         return Ok(plain.to_string());
     }
     #[cfg(windows)]
@@ -110,29 +113,51 @@ pub fn encrypt_secret(plain: &str) -> Result<String, String> {
         let blob = dpapi_protect(plain)?;
         Ok(format!("{DPAPI_PREFIX}{}", base64::engine::general_purpose::STANDARD.encode(blob)))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "android")]
+    {
+        // Keystore 不可用时降级为明文，绝不阻断配置保存
+        match std::panic::catch_unwind(|| crate::keystore::encrypt(plain.as_bytes())) {
+            Ok(Ok(blob)) => Ok(format!(
+                "{KEYSTORE_PREFIX}{}",
+                base64::engine::general_purpose::STANDARD.encode(blob)
+            )),
+            _ => Ok(plain.to_string()),
+        }
+    }
+    #[cfg(all(not(windows), not(target_os = "android")))]
     {
         Ok(plain.to_string())
     }
 }
 
-/// 解密单个 API Key：非 dpapi 前缀视为旧明文；解密失败回落空串。
+/// 解密单个 API Key：非 dpapi/ks 前缀视为旧明文；解密失败回落空串。
 pub fn decrypt_secret(stored: &str) -> String {
-    let Some(b64) = stored.strip_prefix(DPAPI_PREFIX) else {
-        return stored.to_string();
-    };
-    #[cfg(windows)]
-    {
-        match base64::engine::general_purpose::STANDARD.decode(b64) {
-            Ok(blob) => dpapi_unprotect(&blob).unwrap_or_default(),
-            Err(_) => String::new(),
+    if let Some(b64) = stored.strip_prefix(DPAPI_PREFIX) {
+        #[cfg(windows)]
+        {
+            return match base64::engine::general_purpose::STANDARD.decode(b64) {
+                Ok(blob) => dpapi_unprotect(&blob).unwrap_or_default(),
+                Err(_) => String::new(),
+            };
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = b64;
+            return String::new();
         }
     }
-    #[cfg(not(windows))]
-    {
-        let _ = b64;
-        String::new()
+    #[cfg(target_os = "android")]
+    if let Some(b64) = stored.strip_prefix(KEYSTORE_PREFIX) {
+        let decoded = base64::engine::general_purpose::STANDARD.decode(b64).ok();
+        let Some(blob) = decoded else {
+            return String::new();
+        };
+        return match std::panic::catch_unwind(|| crate::keystore::decrypt(&blob)) {
+            Ok(Ok(bytes)) => String::from_utf8(bytes).unwrap_or_default(),
+            _ => String::new(),
+        };
     }
+    stored.to_string()
 }
 
 /// 对 config.json 的 apiKey 字段就地加/解密（主模型 / editor / drafter / imageApi）。
@@ -157,6 +182,14 @@ fn transform_config_keys(v: &mut Value, encrypt: bool) -> Result<(), String> {
         if let Some(x) = obj.get_mut(k).and_then(Value::as_object_mut).and_then(|o| o.get_mut("apiKey")) {
             apply(x, encrypt)?;
         }
+    }
+    // v4.4：WebDAV 密码同样加密落盘
+    if let Some(x) = obj
+        .get_mut("webdav")
+        .and_then(Value::as_object_mut)
+        .and_then(|o| o.get_mut("password"))
+    {
+        apply(x, encrypt)?;
     }
     Ok(())
 }

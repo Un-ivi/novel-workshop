@@ -10,6 +10,11 @@ export default function Editor() {
   const content = useStore((s) => s.content)
   const savedContent = useStore((s) => s.savedContent)
   const saving = useStore((s) => s.saving)
+  const memoryBusy = useStore((s) => s.memoryBusy)
+  const refreshCurrentMemory = useStore((s) => s.refreshCurrentMemory)
+  // v4.4：本章有正文但没有剧情档案时，把「刷新记忆」做成提示态
+  const chapterMeta = useStore((s) => s.story?.volumes.flatMap((v) => v.chapters).find((c) => c.id === s.chapterId))
+  const summaryMissing = !!content.trim() && !chapterMeta?.summary?.trim()
   const lastSavedAt = useStore((s) => s.lastSavedAt)
   const titleDraft = useStore((s) => s.titleDraft)
   const fontSize = useStore((s) => s.fontSize)
@@ -61,7 +66,7 @@ export default function Editor() {
         <div className="animate-scale text-center">
           <div className="float-soft text-5xl">✍️</div>
           <p className="mt-5 text-sm text-[var(--dim)]">
-            从左侧选一章，或点章节目录里的「＋」新建第一章
+            从章节目录选一章，或点目录里的「＋」新建第一章
           </p>
         </div>
       </div>
@@ -78,9 +83,9 @@ export default function Editor() {
   return (
     <main key={chapterId} className="animate-fade flex min-w-0 flex-1 flex-col bg-[var(--bg)]">
       {/* 居中阅读栏（长文更舒适） */}
-      <div className="relative mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col px-8">
+      <div className="relative mx-auto flex min-h-0 w-full max-w-[760px] flex-1 flex-col px-4 md:px-8">
         {/* 章节标题 */}
-        <div className="title-group px-2 pt-10">
+        <div className="title-group px-2 pt-6 md:pt-10">
           <input
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
@@ -113,7 +118,7 @@ export default function Editor() {
           spellCheck={false}
           readOnly={genRunning || aiRunning}
           style={{ fontSize }}
-          className="editor-area min-h-0 flex-1 bg-transparent px-2 py-7 text-[var(--text)] placeholder:text-[var(--dim)] placeholder:opacity-50"
+          className="editor-area min-h-0 flex-1 bg-transparent px-2 py-5 text-[var(--text)] placeholder:text-[var(--dim)] placeholder:opacity-50 md:py-7"
         />
         {genRunning && (
           <div className="pointer-events-none absolute left-1/2 top-4 z-10 -translate-x-1/2 rounded-full border border-[var(--border)] bg-[var(--panel)] px-4 py-1.5 text-xs font-medium text-[var(--accent)] shadow-md">
@@ -123,8 +128,8 @@ export default function Editor() {
       </div>
 
       {/* 状态栏 */}
-      <footer className="glass flex h-10 shrink-0 items-center justify-between border-t border-[var(--border)] px-4 text-xs text-[var(--dim)]">
-        <div className="flex items-center gap-3">
+      <footer className="glass flex h-10 shrink-0 items-center justify-between gap-3 border-t border-[var(--border)] px-3 text-xs text-[var(--dim)] md:px-4">
+        <div className="flex min-w-0 items-center gap-2 overflow-x-auto md:gap-3">
           {focusMode && (
             <button
               onClick={() => setFocusMode(false)}
@@ -138,35 +143,53 @@ export default function Editor() {
             onClick={() => void runAi('continue')}
             disabled={aiRunning}
             title="AI 续写 · 光标处流式生成（Ctrl+Enter）"
-            className="flex items-center gap-1.5 rounded-full border border-[var(--border)] px-3 py-1 transition-all hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] px-3 py-1 transition-all hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Icon name="spark" size={12} className={aiRunning ? 'animate-pulse text-[var(--accent)]' : 'text-[var(--accent)]'} />
             {aiRunning ? '生成中…' : 'AI 续写'}
-            <kbd className="rounded bg-[var(--panel2)] px-1 text-[9px] text-[var(--dim)]">Ctrl↵</kbd>
+            <kbd className="hidden rounded bg-[var(--panel2)] px-1 text-[9px] text-[var(--dim)] sm:inline">Ctrl↵</kbd>
           </button>
           {/* 历史版本：滚动备份列表 + 只读预览 + 恢复 */}
           <button
             onClick={() => openHistory(chapterId)}
             disabled={aiRunning}
             title="历史版本（保存/生成时自动备份，每章保留最近 5 份）"
-            className="flex items-center gap-1.5 rounded-full border border-[var(--border)] px-3 py-1 transition-all hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="flex shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] px-3 py-1 transition-all hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Icon name="history" size={12} />
             历史版本
+          </button>
+          {/* v4.4：手动写作也维护记忆——重新生成剧情档案并同步人物状态 */}
+          <button
+            onClick={() => void refreshCurrentMemory(true)}
+            disabled={aiRunning || genRunning || memoryBusy || !content.trim()}
+            title={
+              summaryMissing
+                ? '本章还没有剧情档案，点击生成（Ctrl+Shift+M）'
+                : '重新生成剧情档案并更新人物状态，后续章节的前情更准确（Ctrl+Shift+M）'
+            }
+            className={`flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
+              summaryMissing
+                ? 'border-[var(--accent)]/50 text-[var(--accent)] hover:bg-[var(--accent-soft)]'
+                : 'border-[var(--border)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+            }`}
+          >
+            <Icon name="refresh" size={12} className={memoryBusy ? 'animate-spin' : ''} />
+            {memoryBusy ? '记忆生成中…' : '刷新记忆'}
           </button>
           {/* v2.4：初稿 vs 终稿对比（仅当流水线保存过 meta.draft 时开放） */}
           <button
             onClick={() => setDiffOpen(true)}
             disabled={!draft || aiRunning}
             title={draft ? '初稿 vs 终稿行级对比（只读）' : '本章没有保存过初稿（流水线生成一章后可用）'}
-            className="flex items-center gap-1.5 rounded-full border border-[var(--border)] px-3 py-1 transition-all hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="hidden shrink-0 items-center gap-1.5 rounded-full border border-[var(--border)] px-3 py-1 transition-all hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50 sm:flex"
           >
             <Icon name="book" size={12} />
             对比初稿
           </button>
         </div>
 
-        <div className="flex items-center gap-4">
+        <div className="flex shrink-0 items-center gap-2 md:gap-4">
           <span className="rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 font-medium tabular-nums text-[var(--accent)]">
             {live.toLocaleString()} 字
           </span>

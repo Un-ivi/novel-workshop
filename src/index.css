@@ -413,3 +413,11 @@ body {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ---------- 移动端安全区 ---------- */
+@media (max-width: 767px) {
+  /* Android 边到边显示时，内容不能被状态栏压住；没有 safe-area 支持时兜底 24px */
+  .mobile-safe-top {
+    padding-top: max(env(safe-area-inset-top), 24px);
+  }
+}

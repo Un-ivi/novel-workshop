@@ -41,7 +41,7 @@ export default function StoryBibleView() {
 
   if (!story) {
     return (
-      <div className="mx-auto max-w-5xl px-10 py-8">
+      <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
         <ViewHeader title="故事圣经" desc="一本书的定海神针——写清核心，AI 才会一直朝同一个方向写" />
         <div className="animate-scale rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-12 text-center">
           <p className="text-4xl">📖</p>
@@ -80,7 +80,7 @@ export default function StoryBibleView() {
   const filled = FIELDS.filter((f) => bible[f.key].trim()).length
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="故事圣经" desc={`《${story.title}》· 写清核心，AI 才会一直朝同一个方向写`}>
         <span className="rounded-full bg-[var(--accent-soft)] px-3 py-1 text-xs font-medium text-[var(--accent)]">
           {filled}/{FIELDS.length} 项已填

@@ -45,15 +45,15 @@ function groupByType(issues: AuditIssue[]): [string, AuditIssue[]][] {
   return [...map.entries()]
 }
 
-/** 全书一致性审计（v2.2）+ 本地筛查（v2.5）双页签 */
+/** 成稿体检（v4.3）+ 全书一致性审计（v2.2）+ 本地筛查（v2.5）三页签 */
 export default function AuditView() {
   const story = useStore((s) => s.story)
-  const [tab, setTab] = useState<'ai' | 'local'>('local')
+  const [tab, setTab] = useState<'checkup' | 'ai' | 'local'>('checkup')
 
   if (!story) {
     return (
       <div className="mx-auto max-w-5xl px-8 py-10">
-        <ViewHeader title="一致性审计" desc="本地规则秒级筛查 + AI 分批深审，找出全书跨章矛盾" />
+        <ViewHeader title="成稿体检" desc="一次跑完本地规则与全书深审，按章节列出问题并一键修复" />
         <div className="rounded-2xl border border-dashed border-[var(--border)] p-12 text-center text-sm text-[var(--dim)]">
           还没有打开的作品，先去书架挑一本吧
         </div>
@@ -62,9 +62,19 @@ export default function AuditView() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
-      <ViewHeader title="一致性审计" desc="本地规则秒级筛查（不耗额度）→ 逐项 AI 复核；或直接分批深审全书">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
+      <ViewHeader title="成稿体检" desc="一键体检人物 / 伏笔 / 时间线 / 设定一致性，标出问题章节并批量修复">
         <div className="flex gap-2">
+          <button
+            onClick={() => setTab('checkup')}
+            className={`rounded-xl px-3.5 py-2 text-xs transition-all duration-300 ${
+              tab === 'checkup'
+                ? 'btn-grad font-semibold text-white'
+                : 'border border-[var(--border)] bg-[var(--panel)] text-[var(--dim)] hover:border-[var(--accent)] hover:text-[var(--accent)]'
+            }`}
+          >
+            🩺 成稿体检
+          </button>
           <button
             onClick={() => setTab('local')}
             className={`rounded-xl px-3.5 py-2 text-xs transition-all duration-300 ${
@@ -88,7 +98,7 @@ export default function AuditView() {
         </div>
       </ViewHeader>
 
-      {tab === 'ai' ? <AiAuditPanel /> : <LintPanel />}
+      {tab === 'checkup' ? <CheckupPanel /> : tab === 'ai' ? <AiAuditPanel /> : <LintPanel />}
     </div>
   )
 }
@@ -295,6 +305,217 @@ function LintPanel() {
             <p className="mt-2 text-xs leading-relaxed text-[var(--dim)] opacity-80">
               本地筛查按 6 条规则（身体状态 / 位置 / 死亡 / 持有物 / 身份 / 伏笔时间线）做关键词匹配，
               生成「可疑项 + 原文证据」清单。零模型调用、秒级出结果，再由你逐项决定是否 AI 复核。
+            </p>
+          </div>
+        )
+      )}
+    </>
+  )
+}
+
+/** v4.3 成稿体检：一次跑完本地筛查 + 全书深审，按章节汇总问题并一键修复 */
+function CheckupPanel() {
+  const story = useStore((s) => s.story)
+  const autoQuality = useStore((s) => s.autoQuality)
+  const runAutoQuality = useStore((s) => s.runAutoQuality)
+  const createAndRunQualityRevision = useStore((s) => s.createAndRunQualityRevision)
+  const lintFindings = useStore((s) => s.lintFindings)
+  const dismissedLint = useStore((s) => s.dismissedLint)
+  const selectChapter = useStore((s) => s.selectChapter)
+  const setView = useStore((s) => s.setView)
+  const [fixing, setFixing] = useState(false)
+
+  if (!story) return null
+  const chapters = story.volumes.flatMap((v) => v.chapters)
+  const running = !!autoQuality?.running
+  const checked = !!autoQuality && !running && autoQuality.phase === 'done'
+
+  /** 按章节汇总：高置信本地可疑项 + 待处理一致性问题 */
+  const rows = useMemo(() => {
+    const map = new Map<number, { lint: number; audit: number; tags: Set<string> }>()
+    const get = (idx: number) => {
+      let r = map.get(idx)
+      if (!r) {
+        r = { lint: 0, audit: 0, tags: new Set<string>() }
+        map.set(idx, r)
+      }
+      return r
+    }
+    for (const f of lintFindings) {
+      if ((f.confidence ?? 0) < 80) continue
+      if (dismissedLint.includes(lintKey(f))) continue
+      const r = get(f.chapterIdx)
+      r.lint += 1
+      r.tags.add(LINT_RULES[f.rule]?.label ?? f.rule)
+    }
+    const idToIdx = new Map(chapters.map((c, i) => [c.id, i + 1]))
+    for (const issue of story.audit?.issues ?? []) {
+      if ((issue.status ?? 'pending') !== 'pending') continue
+      const idxs = issue.chapterIds?.length
+        ? issue.chapterIds.map((id) => idToIdx.get(id)).filter((x): x is number => !!x)
+        : issue.chapterRefs.filter((r) => r >= 1 && r <= chapters.length)
+      for (const idx of new Set(idxs)) {
+        const r = get(idx)
+        r.audit += 1
+        r.tags.add(issue.type)
+      }
+    }
+    return [...map.entries()]
+      .map(([idx, v]) => ({ idx, lint: v.lint, audit: v.audit, tags: [...v.tags] }))
+      .sort((a, b) => b.lint + b.audit - (a.lint + a.audit) || a.idx - b.idx)
+  }, [lintFindings, dismissedLint, story.audit, chapters.length])
+
+  const totalLint = rows.reduce((n, r) => n + r.lint, 0)
+  const totalAudit = rows.reduce((n, r) => n + r.audit, 0)
+  const hasIssues = rows.length > 0
+  const lastAt = autoQuality?.at ?? story.audit?.runAt
+
+  const jumpTo = (idx: number) => {
+    const ch = chapters[idx - 1]
+    if (!ch) return
+    void selectChapter(ch.id)
+    setView('write')
+  }
+
+  const fixAll = async () => {
+    if (fixing || running || !hasIssues) return
+    setFixing(true)
+    try {
+      const planId = await createAndRunQualityRevision()
+      if (planId) setView('revision')
+    } finally {
+      setFixing(false)
+    }
+  }
+
+  return (
+    <>
+      <div className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold">一次体检：本地规则扫描 + 全书一致性深审</p>
+            <p className="mt-1 text-xs leading-relaxed text-[var(--dim)]">
+              本地规则秒级找出身体状态 / 位置 / 死亡 / 持有物 / 身份 / 伏笔时间线可疑点，再让 AI
+              分批深审人设、时间线、伏笔与设定矛盾。结果按章节汇总，可直接一键修复。
+            </p>
+            {lastAt && <p className="mt-1 text-[11px] text-[var(--dim)]">上次体检：{fmtTime(lastAt)}</p>}
+          </div>
+          <button
+            onClick={() => void runAutoQuality()}
+            disabled={running || chapters.length === 0}
+            className="btn-grad flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+          >
+            {running ? (
+              <>
+                <span className="save-dot" /> 体检中…
+              </>
+            ) : (
+              <>
+                <Icon name="shield" size={14} /> {checked || autoQuality ? '重新体检' : '开始体检'}
+              </>
+            )}
+          </button>
+        </div>
+
+        {running && (
+          <div className="mt-4">
+            <div className="h-2 overflow-hidden rounded-full bg-[var(--panel2)]">
+              <div className="btn-grad h-full w-1/2 animate-pulse" />
+            </div>
+            <p className="mt-1.5 text-[11px] text-[var(--dim)]">
+              {autoQuality?.phase === 'lint' ? '正在做本地规则扫描（零模型调用）…' : '正在做全书一致性深审…'}
+            </p>
+          </div>
+        )}
+
+        {autoQuality?.error && (
+          <p className="mt-3 rounded-lg bg-amber-400/10 px-3 py-2 text-xs text-amber-500">
+            体检未完成：{autoQuality.error}
+          </p>
+        )}
+      </div>
+
+      {hasIssues ? (
+        <div className="animate-rise space-y-4" style={{ animationDelay: '0.08s' }}>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--border)] bg-[var(--panel)] px-5 py-4">
+            <p className="text-sm">
+              共 <span className="font-bold text-[var(--accent)]">{rows.length}</span> 章有问题 ·{' '}
+              <span className="text-[var(--dim)]">
+                高置信可疑项 {totalLint} · 一致性问题 {totalAudit}
+              </span>
+            </p>
+            <button
+              onClick={() => void fixAll()}
+              disabled={fixing || running}
+              className="btn-grad rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-40"
+            >
+              {fixing ? '正在创建改稿…' : '一键修复全部问题'}
+            </button>
+          </div>
+
+          <div className="overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--panel)]">
+            {rows.map((r, i) => {
+              const ch = chapters[r.idx - 1]
+              return (
+                <div
+                  key={r.idx}
+                  className={`flex flex-wrap items-center gap-2 px-5 py-3 ${
+                    i > 0 ? 'border-t border-[var(--border)]' : ''
+                  }`}
+                >
+                  <button
+                    onClick={() => jumpTo(r.idx)}
+                    disabled={!ch}
+                    className="rounded-full bg-[var(--panel2)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:opacity-40"
+                  >
+                    第{r.idx}章
+                  </button>
+                  <span className="min-w-0 flex-1 truncate text-xs text-[var(--text)]">
+                    {ch?.title || '（章节已不存在）'}
+                  </span>
+                  <span className="text-[11px] tabular-nums text-[var(--dim)]">
+                    {r.lint > 0 && `可疑 ${r.lint}`}
+                    {r.lint > 0 && r.audit > 0 && ' · '}
+                    {r.audit > 0 && `一致性问题 ${r.audit}`}
+                  </span>
+                  <span className="flex flex-wrap gap-1">
+                    {r.tags.slice(0, 3).map((t) => (
+                      <span key={t} className="rounded-full bg-[var(--panel2)] px-2 py-0.5 text-[10px] text-[var(--dim)]">
+                        {t}
+                      </span>
+                    ))}
+                    {r.tags.length > 3 && (
+                      <span className="rounded-full bg-[var(--panel2)] px-2 py-0.5 text-[10px] text-[var(--dim)]">
+                        +{r.tags.length - 3}
+                      </span>
+                    )}
+                  </span>
+                  <button
+                    onClick={() => jumpTo(r.idx)}
+                    disabled={!ch}
+                    className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-40"
+                  >
+                    定位
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+          <p className="text-[11px] leading-relaxed text-[var(--dim)]">
+            「一键修复」会为以上章节创建一个改稿计划并立即开始改写，可在改稿页随时停止或逐章确认。
+          </p>
+        </div>
+      ) : (
+        !running && (
+          <div className="animate-rise rounded-2xl border border-dashed border-[var(--border)] p-12 text-center">
+            <div className="float-soft text-5xl">{checked ? '✅' : '🩺'}</div>
+            <p className="mt-5 text-sm text-[var(--dim)]">
+              {checked ? '这次体检没有发现明显问题。' : '还没有体检过。'}
+            </p>
+            <p className="mt-2 text-xs leading-relaxed text-[var(--dim)] opacity-80">
+              {checked
+                ? '可以放心通读；后续修改章节后建议再体检一次。'
+                : '点上方「开始体检」，会先跑零成本的本地规则，再做一遍全书一致性深审。'}
             </p>
           </div>
         )

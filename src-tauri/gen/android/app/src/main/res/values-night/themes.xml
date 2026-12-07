@@ -1,0 +1,9 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.novel_workshop" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- v4.4：Android 12+ 启动页使用品牌底色与图标 -->
+        <item name="android:windowSplashScreenBackground" tools:targetApi="31">@color/brand_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon" tools:targetApi="31">@mipmap/ic_launcher</item>
+        <item name="android:windowBackground">@color/brand_bg</item>
+    </style>
+</resources>

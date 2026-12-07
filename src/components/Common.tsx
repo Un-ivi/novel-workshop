@@ -120,6 +120,74 @@ const ICON_PATHS: Record<string, ReactNode> = {
       <path d="M18 2c1.5 0 3 1.5 3 3L11 15l-4 1 1-4z" />
     </>
   ),
+  /* v4.3：为专业模式补充差异化图标，避免多个入口长一样 */
+  sliders: (
+    <>
+      <path d="M4 21v-7" />
+      <path d="M4 10V3" />
+      <path d="M12 21v-9" />
+      <path d="M12 8V3" />
+      <path d="M20 21v-5" />
+      <path d="M20 12V3" />
+      <path d="M1 14h6" />
+      <path d="M9 8h6" />
+      <path d="M17 16h6" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  scroll: (
+    <>
+      <path d="M19 17V5a2 2 0 0 0-2-2H4" />
+      <path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3" />
+    </>
+  ),
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M2 12h20" />
+      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+    </>
+  ),
+  link: (
+    <>
+      <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+      <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+    </>
+  ),
+  map: (
+    <>
+      <path d="M1 6v15l7-3 8 3 7-3V3l-7 3-8-3z" />
+      <path d="M8 3v15" />
+      <path d="M16 6v15" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </>
+  ),
+  refresh: (
+    <>
+      <path d="M23 4v6h-6" />
+      <path d="M1 20v-6h6" />
+      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10" />
+      <path d="M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+    </>
+  ),
+  /* lucide Layers：普通/专业模式切换 */
+  layers: (
+    <>
+      <path d="m12 2 9 5-9 5-9-5z" />
+      <path d="m3 12 9 5 9-5" />
+      <path d="m3 17 9 5 9-5" />
+    </>
+  ),
   minimize: <path d="M4 14h6v6" /> /* 迷你：进入全屏（反向箭头） */
 }
 
@@ -219,12 +287,16 @@ export default ThemeSwitcher
 /** 页头通用组件：标题 + 副标题 + 右侧操作区 */
 export function ViewHeader({ title, desc, children }: { title: string; desc?: string; children?: ReactNode }) {
   return (
-    <div className="animate-rise mb-7 flex items-end justify-between">
-      <div>
+    <div className="animate-rise mb-7 flex flex-col items-start gap-4 md:flex-row md:items-end md:justify-between">
+      <div className="min-w-0">
         <h1 className="text-3xl font-bold tracking-wide">{title}</h1>
         {desc && <p className="mt-1.5 text-sm text-[var(--dim)]">{desc}</p>}
       </div>
-      {children && <div className="flex items-center gap-3">{children}</div>}
+      {children && (
+        <div className="flex w-full flex-wrap items-center gap-2 md:w-auto md:flex-nowrap md:gap-3">
+          {children}
+        </div>
+      )}
     </div>
   )
 }

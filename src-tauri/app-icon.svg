@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1C2036"/>
+      <stop offset="0.55" stop-color="#111425"/>
+      <stop offset="1" stop-color="#0A0B14"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="38%" r="55%">
+      <stop offset="0" stop-color="#6366F1" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#6366F1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#E0E7FF"/>
+      <stop offset="1" stop-color="#818CF8"/>
+    </linearGradient>
+    <linearGradient id="page" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DDE3F5"/>
+    </linearGradient>
+    <linearGradient id="ribbon" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A5B4FC"/>
+      <stop offset="1" stop-color="#6366F1"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1024" height="1024" rx="224" fill="url(#bg)"/>
+  <circle cx="512" cy="400" r="470" fill="url(#glow)"/>
+  <rect x="26" y="26" width="972" height="972" rx="202" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="4"/>
+
+  <!-- 灵感火花 -->
+  <path d="M512 196 C 527 292 551 316 647 332 C 551 348 527 372 512 468 C 497 372 473 348 377 332 C 473 316 497 292 512 196 Z" fill="url(#spark)"/>
+
+  <!-- 摊开的书 -->
+  <path d="M512 640 C 438 588 346 578 264 600 L264 736 C 346 716 438 728 512 782 Z" fill="url(#page)"/>
+  <path d="M512 640 C 586 588 678 578 760 600 L760 736 C 678 716 586 728 512 782 Z" fill="url(#page)" opacity="0.9"/>
+  <path d="M512 640 L512 782" stroke="#818CF8" stroke-width="10" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- 书页上的字线 -->
+  <g stroke="#6366F1" stroke-opacity="0.26" stroke-width="13" stroke-linecap="round" fill="none">
+    <path d="M316 646 C 378 640 430 648 468 664"/>
+    <path d="M316 692 C 378 686 430 694 468 710"/>
+    <path d="M556 664 C 594 648 646 640 708 646"/>
+    <path d="M556 710 C 594 694 646 686 708 692"/>
+  </g>
+
+  <!-- 书签 -->
+  <path d="M548 600 L612 600 L612 704 L580 678 L548 704 Z" fill="url(#ribbon)"/>
+</svg>

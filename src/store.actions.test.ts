@@ -13,6 +13,7 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
  * 这些动作直接落盘 story.json，此前只有纯函数测试，缺少 store 层覆盖。
  */
 let useStore: typeof import('./store')['useStore']
+let pendingOutlineItems: typeof import('./store')['pendingOutlineItems']
 let saveStory: ReturnType<typeof vi.fn>
 let loadChapter: ReturnType<typeof vi.fn>
 let saveChapter: ReturnType<typeof vi.fn>
@@ -21,6 +22,7 @@ let listCharacterRelations: ReturnType<typeof vi.fn>
 let saveCharacterRelation: ReturnType<typeof vi.fn>
 let deleteCharacterRelation: ReturnType<typeof vi.fn>
 let saveRevision: ReturnType<typeof vi.fn>
+let runRevision: ReturnType<typeof vi.fn>
 
 beforeAll(async () => {
   saveStory = vi.fn().mockResolvedValue(undefined)
@@ -31,6 +33,7 @@ beforeAll(async () => {
   saveCharacterRelation = vi.fn(async () => [])
   deleteCharacterRelation = vi.fn(async () => [])
   saveRevision = vi.fn(async (_bookId: string, plan: { id: string }) => ({ ...plan, id: 'rev_test' }))
+  runRevision = vi.fn(async () => undefined)
   // store 模块加载即读取 localStorage / 运行时调用 window.api，node 环境下先补桩
   ;(globalThis as unknown as { localStorage: unknown }).localStorage = {
     getItem: () => null,
@@ -46,12 +49,14 @@ beforeAll(async () => {
       listCharacterRelations,
       saveCharacterRelation,
       deleteCharacterRelation,
-      saveRevision
+      saveRevision,
+      runRevision,
+      revisionAbort: vi.fn(async () => undefined)
     },
     setTimeout: globalThis.setTimeout,
     clearTimeout: globalThis.clearTimeout
   }
-  ;({ useStore } = await import('./store'))
+  ;({ useStore, pendingOutlineItems } = await import('./store'))
 })
 
 const baseStory = () => ({
@@ -273,5 +278,116 @@ describe('store 人物关系（v4.1）', () => {
     await useStore.getState().removeCharacterRelation('r1')
     expect(deleteCharacterRelation).toHaveBeenCalledWith('book-1', 'r1')
     expect(useStore.getState().characterRelations).toEqual([])
+  })
+})
+
+/* ---------- v4.3：生成中心待生成章节口径 ---------- */
+
+describe('pendingOutlineItems（v4.3）', () => {
+  it('未建章与已建空章都算待生成，已有正文的章跳过', () => {
+    const story = {
+      ...chapterStory(),
+      outline: [
+        { id: 'o1', title: '只有大纲' },
+        { id: 'o2', title: '空章', chapterId: 'c1' },
+        { id: 'o3', title: '已有正文', chapterId: 'c2' }
+      ],
+      volumes: [
+        {
+          id: 'v1',
+          title: '第一卷',
+          chapters: [
+            { id: 'c1', title: '空章', wordCount: 0 },
+            { id: 'c2', title: '已有正文', wordCount: 1200 }
+          ]
+        }
+      ]
+    }
+    expect(pendingOutlineItems(story as never).map((o) => o.id)).toEqual(['o1', 'o2'])
+  })
+})
+
+/* ---------- v4.3：自动质检结果转改稿 ---------- */
+
+describe('createQualityRevision（v4.3）', () => {
+  it('高置信 lint 与待处理审计按章节去重进计划', async () => {
+    saveRevision.mockClear()
+    useStore.setState({
+      story: {
+        ...chapterStory(),
+        audit: {
+          runAt: '',
+          scope: 'whole',
+          issues: [
+            {
+              id: 'a1',
+              status: 'pending',
+              chapterRefs: [2],
+              chapterIds: ['c2'],
+              type: 'character',
+              description: '主角眼睛颜色前后不一致',
+              suggestion: '统一为黑色'
+            }
+          ]
+        }
+      } as never,
+      revisionPlans: [],
+      activeRevisionId: null,
+      lintFindings: [
+        { rule: 'body_state', chapterIdx: 1, evidence: ['证据'], confidence: 90 },
+        { rule: 'location_jump', chapterIdx: 2, evidence: ['证据'], confidence: 50 }
+      ] as never
+    })
+    const id = await useStore.getState().createQualityRevision()
+    expect(id).toBe('rev_test')
+    const plan = useStore.getState().revisionPlans[0]
+    expect(plan.items.map((i) => i.chapterId).sort()).toEqual(['c1', 'c2'])
+  })
+
+  it('执行计划开启时自动批准并立即执行改稿', async () => {
+    saveRevision.mockClear()
+    runRevision.mockClear()
+    useStore.setState({
+      story: chapterStory() as never,
+      config: { apiKey: 'test-key' } as never,
+      revisionPlans: [],
+      activeRevisionId: null,
+      revisionRunning: false,
+      revisionError: null,
+      autoRunPlan: true,
+      lintFindings: [
+        { rule: 'body_state', chapterIdx: 1, evidence: ['证据'], confidence: 90 }
+      ] as never
+    })
+    const id = await useStore.getState().createQualityRevision()
+    expect(id).toBe('rev_test')
+    // 自动执行前必须全部批准（runRevision 只执行 approved 条目）
+    const calls = saveRevision.mock.calls
+    const savedPlan = calls[calls.length - 1]?.[1] as { items: { state: string }[] }
+    expect(savedPlan.items.every((i) => i.state === 'approved')).toBe(true)
+    expect(runRevision).toHaveBeenCalledWith('book-1', 'rev_test')
+    useStore.setState({ revisionRunning: false, autoRunPlan: false, config: null })
+  })
+
+  it('执行计划关闭时只生成待确认计划，不执行', async () => {
+    saveRevision.mockClear()
+    runRevision.mockClear()
+    useStore.setState({
+      story: chapterStory() as never,
+      config: { apiKey: 'test-key' } as never,
+      revisionPlans: [],
+      activeRevisionId: null,
+      revisionRunning: false,
+      revisionError: null,
+      autoRunPlan: false,
+      lintFindings: [
+        { rule: 'body_state', chapterIdx: 1, evidence: ['证据'], confidence: 90 }
+      ] as never
+    })
+    const id = await useStore.getState().createQualityRevision()
+    expect(id).toBe('rev_test')
+    expect(useStore.getState().revisionPlans[0].items[0].state).toBe('planned')
+    expect(runRevision).not.toHaveBeenCalled()
+    useStore.setState({ config: null })
   })
 })

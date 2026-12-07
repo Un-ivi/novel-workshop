@@ -88,7 +88,7 @@ export default function StyleAnalyzeView() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-10 py-8">
+    <div className="mx-auto max-w-4xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader
         title="拆书风格卡"
         desc="把喜欢的作品喂给 AI 拆书，提炼情节结构、钩子套路、人物手法与文笔特征，写作时自动注入模仿"

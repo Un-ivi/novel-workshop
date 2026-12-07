@@ -1,8 +1,18 @@
 [package]
 name = "novel-workshop"
-version = "4.2.0"
+version = "4.4.0"
 description = "小说工坊 v4.0 — Tauri 版"
 edition = "2021"
+
+# v4.3：Android/iOS 需要库目标；桌面二进制只负责调用这个库
+[lib]
+name = "novel_workshop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# v4.3：Android 用系统 Keystore 加密 API Key（JNI 访问 AndroidKeyStore）
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -29,7 +39,7 @@ base64 = "0.22"
 
 # v4.0.1（R-02）：Windows DPAPI 加密保存 API Key
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Globalization"] }
 
 [profile.release]
 strip = true

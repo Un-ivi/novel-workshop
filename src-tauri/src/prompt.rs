@@ -100,6 +100,8 @@ pub fn build_mode_messages(req: &AiRequest) -> (Vec<Message>, u32, f64) {
         2000,
     );
     let sel_len = sel.chars().count() as f64;
+    // v4.3：选区指令（用户对这次改写提出的额外要求）
+    let extra = req.instruction.as_deref().map(str::trim).filter(|s| !s.is_empty());
     match req.mode.as_str() {
         "polish" => (
             vec![(
@@ -111,7 +113,10 @@ pub fn build_mode_messages(req: &AiRequest) -> (Vec<Message>, u32, f64) {
             (sel_len * 1.6 + 200.0).min(8000.0) as u32,
             0.85,
         )
-        .with_user(format!("请润色以下文字：\n\n{sel}")),
+        .with_user(match extra {
+            Some(x) => format!("请润色以下文字（额外要求：{x}）：\n\n{sel}"),
+            None => format!("请润色以下文字：\n\n{sel}"),
+        }),
         "expand" => (
             vec![(
                 "system".into(),
@@ -120,18 +125,26 @@ pub fn build_mode_messages(req: &AiRequest) -> (Vec<Message>, u32, f64) {
             (sel_len * 3.2 + 400.0).min(12000.0) as u32,
             0.85,
         )
-        .with_user(format!("请扩写以下文字：\n\n{sel}")),
+        .with_user(match extra {
+            Some(x) => format!("请扩写以下文字（额外要求：{x}）：\n\n{sel}"),
+            None => format!("请扩写以下文字：\n\n{sel}"),
+        }),
         "test" => (vec![("user".into(), "请只回复四个字：连接成功".into())], 16, 0.0)
             .with_user(String::new()),
         _ => {
             // continue（默认）
+            // v4.3：卡文助手选中的剧情方向，作为本节续写的硬约束
+            let direction = extra
+                .map(|x| format!("\n\n本节续写必须沿着这个方向推进：{x}"))
+                .unwrap_or_default();
             let system = format!(
-                "你是一位专业的中文小说续写助手。请直接续写用户给出的正文：1) 紧承上文情节、文风与人称，自然衔接；2) 只输出续写的正文，不要重复已有内容，不要任何解释、标题或引号；3) 一次续写约 300-500 字，在情节有推进感处收笔。{}",
+                "你是一位专业的中文小说续写助手。请直接续写用户给出的正文：1) 紧承上文情节、文风与人称，自然衔接；2) 只输出续写的正文，不要重复已有内容，不要任何解释、标题或引号；3) 一次续写约 300-500 字，在情节有推进感处收笔。{}{}",
                 if injection.is_empty() {
                     String::new()
                 } else {
                     format!("\n\n以下是与当前正文相关的设定资料，续写必须严格遵守其中的人设、世界观与情节约定：\n\n{injection}")
-                }
+                },
+                direction
             );
             (
                 vec![
@@ -296,6 +309,33 @@ pub fn draft_continue_stage(story: &Story, item: &OutlineItem, order: usize, hea
     (system, user, 4000)
 }
 
+/// v4.3：初稿偏短时的补写 prompt——不是被截断，而是模型写得太短就收了尾。
+/// 以已写正文的结尾为上文，要求继续推进情节、补足细节，把全章写到目标字数。
+pub fn draft_extend_stage(
+    story: &Story,
+    item: &OutlineItem,
+    order: usize,
+    written_tail: &str,
+    injection: &str,
+    current_words: u64,
+    target_words: u64,
+) -> (String, String, u32) {
+    let need = target_words.saturating_sub(current_words);
+    let system = format!(
+        "你是中文小说作家。第 {} 章《{}》目前只写了约 {} 字，篇幅明显不足（目标 {} 字以上）。请从最后一句之后继续写：承接现有情节，补充场景、动作、对话与心理描写，把本章推进到自然收尾并埋下钩子。只输出续写部分，不要重复已有内容，不要任何解释或标题，也不要另起一章。{}",
+        order + 1,
+        item.title,
+        current_words,
+        target_words,
+        if injection.is_empty() { String::new() } else { format!("\n\n以下设定资料必须严格遵守：\n\n{injection}") }
+    );
+    let user = format!(
+        "书名《{}》\n剧情要点：{}\n至少还需补足约 {} 字。\n\n已写正文的结尾：\n\n{}\n\n请直接接着往下写。",
+        story.title, item.summary, need, written_tail
+    );
+    (system, user, 4000)
+}
+
 /// v2.10：拼接续写结果——按句末标点对齐去重叠（纯函数）。
 /// 规则：取 head 尾部与 tail 头部，找最长公共子串（≥8 字且含句末标点），
 /// 找到则去重拼接；找不到则把 head 最后一个未闭合片段去掉再拼（避免"半句+完整句"硬接）。
@@ -410,6 +450,16 @@ pub fn summary_stage(title: &str, content: &str) -> (String, String, u32) {
     let system = "你是小说编辑。为给定章节生成 150-300 字剧情档案：本章发生的事件、人物状态变化、埋下或回收的伏笔。只输出档案正文，不要标题和解释。".to_string();
     let user = format!("章节《{title}》正文：\n{}", content.chars().take(4000).collect::<String>());
     (system, user, 600)
+}
+
+/// v4.4：卷摘要阶段——把本卷各章剧情档案压缩成卷级记忆（远层上下文）
+pub fn volume_summary_stage(volume_title: &str, chapters: &str) -> (String, String, u32) {
+    let system = "你是小说编辑。把本卷各章剧情档案压缩成 200-300 字的卷摘要：保留主线推进、关键转折、人物变化与尚未回收的伏笔。只输出摘要正文，不要标题和解释。".to_string();
+    let user = format!(
+        "卷名《{volume_title}》\n各章剧情档案：\n{}",
+        chapters.chars().take(6000).collect::<String>()
+    );
+    (system, user, 500)
 }
 
 /// 伏笔识别阶段：输出 JSON
@@ -944,6 +994,19 @@ mod tests {
     }
 
     #[test]
+    fn test_draft_extend_stage_asks_for_shortfall() {
+        // v4.3：字数兜底提示词要说明偏短、给出缺口，并要求接着写而不是重写
+        let s = story();
+        let (system, user, max_tokens) = draft_extend_stage(&s, &outline(), 1, "尾部X", "注入Z", 600, 1500);
+        assert!(system.contains("篇幅明显不足"));
+        assert!(system.contains("1500 字以上"));
+        assert!(system.contains("注入Z"));
+        assert!(user.contains("至少还需补足约 900 字"), "缺口计算错误：{user}");
+        assert!(user.contains("尾部X"));
+        assert_eq!(max_tokens, 4000);
+    }
+
+    #[test]
     fn test_critique_stage_truncates_content_to_6000_chars() {
         let content = "正".repeat(8000);
         let (system, user, max_tokens) = critique_stage("", "", &content, "");
@@ -1082,6 +1145,7 @@ mod tests {
             title: "测试书".into(),
             text: "已有正文".into(),
             sel_text: Some("选中片段".into()),
+            instruction: None,
             constitution: Some("宪法".into()),
             cards: Some(vec![]),
             knowledge: Some(vec![]),
@@ -1100,6 +1164,12 @@ mod tests {
         assert!(mt >= 200, "短选区也要留足余量：{mt}");
         assert!((temp - 0.85).abs() < 1e-9);
         assert!(msgs.iter().any(|(r, c)| r == "user" && c.contains("请润色以下文字") && c.contains("选中片段")));
+
+        // v4.3：选区指令拼进 user 消息
+        let mut req = ai_req("polish");
+        req.instruction = Some("更紧张一点".into());
+        let (msgs, _, _) = build_mode_messages(&req);
+        assert!(msgs.iter().any(|(r, c)| r == "user" && c.contains("额外要求：更紧张一点")));
 
         // expand
         let (msgs, mt, _) = build_mode_messages(&ai_req("expand"));
@@ -1134,6 +1204,15 @@ mod tests {
         req.knowledge = None;
         let (msgs, _, _) = build_mode_messages(&req);
         assert!(!msgs[0].1.contains("设定资料"), "无资料不应出现注入段");
+    }
+
+    #[test]
+    fn test_mode_messages_continue_with_direction() {
+        // v4.3：卡文助手选中的方向要作为续写硬约束进入 system
+        let mut req = ai_req("continue");
+        req.instruction = Some("让师父突然出现救场".into());
+        let (msgs, _, _) = build_mode_messages(&req);
+        assert!(msgs[0].1.contains("必须沿着这个方向推进：让师父突然出现救场"));
     }
 
     #[test]

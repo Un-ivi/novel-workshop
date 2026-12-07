@@ -18,6 +18,9 @@ qa-log*.txt
 .env.*
 *.pem
 *.key
+*.jks
+*.keystore
+keystore.properties
 
 # 编辑器 / 系统
 .vscode/

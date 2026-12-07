@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { version as appVersion } from '../../package.json'
 import { useStore } from '../store'
+import { IS_ANDROID } from '../api/tauri'
 import { ViewHeader, ThemeSwitcher, Icon } from './Common'
 import type { AiMode, ArchiveCheckResult, ArchiveProgressEvent, PerfResult, SnapshotInfo } from '../shared/types'
 
@@ -29,10 +30,11 @@ export default function SettingsView() {
   const saveDailyGoal = useStore((s) => s.saveDailyGoal)
   const [goalDraft, setGoalDraft] = useState<number | null>(null)
 
-  const [provider, setProvider] = useState('deepseek')
-  const [baseUrl, setBaseUrl] = useState('')
+  // v4.3：首次进入且没有配置时，直接用默认服务商预填地址与模型，不需要先切换一次
+  const [provider, setProvider] = useState(PROVIDERS[0].key)
+  const [baseUrl, setBaseUrl] = useState(PROVIDERS[0].baseUrl)
   const [apiKey, setApiKey] = useState('')
-  const [model, setModel] = useState('')
+  const [model, setModel] = useState(PROVIDERS[0].model)
   /* ----- v2：毒舌编辑预设 ----- */
   const [useEditor, setUseEditor] = useState(false)
   const [edBaseUrl, setEdBaseUrl] = useState('')
@@ -73,10 +75,13 @@ export default function SettingsView() {
 
   useEffect(() => {
     if (config) {
-      setProvider(config.provider || 'deepseek')
-      setBaseUrl(config.baseUrl || '')
+      const providerKey = config.provider || PROVIDERS[0].key
+      const preset = PROVIDERS.find((p) => p.key === providerKey) ?? PROVIDERS[0]
+      setProvider(providerKey)
+      // 旧配置可能只存了 provider，没有地址/模型：用该服务商预设补齐，避免空白表单
+      setBaseUrl(config.baseUrl || preset.baseUrl)
       setApiKey(config.apiKey || '')
-      setModel(config.model || '')
+      setModel(config.model || preset.model)
       if (config.editor) {
         setUseEditor(true)
         setEdBaseUrl(config.editor.baseUrl || '')
@@ -141,7 +146,7 @@ export default function SettingsView() {
     try {
       const st = useStore.getState()
       const hadBook = !!st.story
-      if (hadBook) await st.closeBook()
+      if (hadBook) await st.closeBook({ skipAutoSync: true })
       await window.api.setDataDir(picked)
       await st.refreshBooks()
       await st.loadConfig()
@@ -254,11 +259,11 @@ export default function SettingsView() {
   const formOk = baseUrl.trim() !== '' && model.trim() !== '' && apiKey.trim() !== ''
 
   return (
-    <div className="mx-auto max-w-3xl px-10 py-8">
+    <div className="mx-auto max-w-3xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="设置" desc="外观、AI 接入与本地数据" />
 
       {/* 主题 */}
-      <section className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6">
+      <section className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6">
         <h3 className="mb-4 flex items-center gap-2 text-sm font-bold">
           <Icon name="spark" size={15} className="text-[var(--accent)]" /> 外观
         </h3>
@@ -270,7 +275,7 @@ export default function SettingsView() {
 
       {/* AI 接入 */}
       <section
-        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6"
+        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6"
         style={{ animationDelay: '0.08s' }}
       >
         <div className="mb-1 flex items-center justify-between">
@@ -327,7 +332,7 @@ export default function SettingsView() {
               className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 text-sm outline-none transition-all focus:border-[var(--accent)] focus:shadow-[0_0_0_4px_var(--accent-soft)]"
             />
           </label>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="block">
               <span className="mb-1 block text-xs text-[var(--dim)]">
                 Base URL{provider === 'custom' ? '' : '（已自动填充）'}
@@ -394,7 +399,7 @@ export default function SettingsView() {
 
       {/* 毒舌编辑预设（v2） */}
       <section
-        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6"
+        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6"
         style={{ animationDelay: '0.12s' }}
       >
         <div className="mb-1 flex items-center justify-between">
@@ -426,7 +431,7 @@ export default function SettingsView() {
                 className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 text-sm outline-none transition-all focus:border-[var(--accent)]"
               />
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1 block text-xs text-[var(--dim)]">Base URL</span>
                 <input
@@ -452,7 +457,7 @@ export default function SettingsView() {
 
       {/* v2.10：写作模型预设（初稿/摘要/伏笔/人物/续写/润色/扩写） */}
       <section
-        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6"
+        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6"
         style={{ animationDelay: '0.1s' }}
       >
         <div className="mb-1 flex items-center justify-between">
@@ -485,7 +490,7 @@ export default function SettingsView() {
                 className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 text-sm outline-none transition-all focus:border-[var(--accent)]"
               />
             </label>
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <label className="block">
                 <span className="mb-1 block text-xs text-[var(--dim)]">Base URL</span>
                 <input
@@ -511,7 +516,7 @@ export default function SettingsView() {
 
       {/* v2.10：预算与用量 */}
       <section
-        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6"
+        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6"
         style={{ animationDelay: '0.11s' }}
       >
         <h3 className="mb-1 flex items-center gap-2 text-sm font-bold">
@@ -520,7 +525,7 @@ export default function SettingsView() {
         <p className="mb-4 text-xs leading-relaxed text-[var(--dim)]">
           按月汇总所有书的模型消耗。填了单价才能按「元」算——单价照抄厂商定价页（元 / 百万 token）。预算为 0 表示不限。
         </p>
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
           <label className="block">
             <span className="mb-1 block text-xs text-[var(--dim)]">输入单价（元 / 百万）</span>
             <input
@@ -557,7 +562,7 @@ export default function SettingsView() {
             />
           </label>
         </div>
-        <div className="mt-3 grid grid-cols-3 items-end gap-3">
+        <div className="mt-3 grid grid-cols-1 items-end gap-3 sm:grid-cols-3">
           <label className="block">
             <span className="mb-1 block text-xs text-[var(--dim)]">月预算（0 = 不限）</span>
             <input
@@ -600,7 +605,7 @@ export default function SettingsView() {
 
       {/* 每日写作目标（v2.4：全局 config.json dailyGoal） */}
       <section
-        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6"
+        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6"
         style={{ animationDelay: '0.12s' }}
       >
         <h3 className="mb-4 flex items-center gap-2 text-sm font-bold">
@@ -627,7 +632,7 @@ export default function SettingsView() {
 
       {/* 本地数据 */}
       <section
-        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6"
+        className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6"
         style={{ animationDelay: '0.16s' }}
       >
         <h3 className="mb-4 flex items-center gap-2 text-sm font-bold">
@@ -644,14 +649,17 @@ export default function SettingsView() {
               <code className="max-w-[300px] truncate rounded-lg bg-[var(--panel2)] px-2.5 py-1 text-xs" title={dataDir}>
                 {dataDir || '…'}
               </code>
-              <button
-                onClick={() => void handleChangeDataDir()}
-                disabled={dirBusy}
-                title="把当前数据复制到新的空目录并切换（旧目录保留）"
-                className="shrink-0 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {dirBusy ? '切换中…' : '更改'}
-              </button>
+              {/* Android 不支持系统目录选择器，数据目录固定在应用私有目录 */}
+              {!IS_ANDROID && (
+                <button
+                  onClick={() => void handleChangeDataDir()}
+                  disabled={dirBusy}
+                  title="把当前数据复制到新的空目录并切换（旧目录保留）"
+                  className="shrink-0 rounded-lg border border-[var(--border)] px-2.5 py-1 text-xs text-[var(--accent)] transition-colors hover:border-[var(--accent)] hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {dirBusy ? '切换中…' : '更改'}
+                </button>
+              )}
             </div>
           </div>
           {dirMsg && <p className="text-right text-xs text-[var(--dim)]">{dirMsg}</p>}
@@ -661,6 +669,9 @@ export default function SettingsView() {
           </div>
         </div>
       </section>
+
+      {/* v4.4：WebDAV 同步 */}
+      <WebdavSyncPanel />
 
       {/* v2.6：可选功能（封面生成 / 整书归档导入） */}
       <OptionalFeaturesPanel />
@@ -673,7 +684,7 @@ export default function SettingsView() {
 
       {/* 关于 */}
       <section
-        className="animate-rise mb-16 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6"
+        className="animate-rise mb-16 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6"
         style={{ animationDelay: '0.24s' }}
       >
         <h3 className="mb-3 flex items-center gap-2 text-sm font-bold">
@@ -843,7 +854,7 @@ function OptionalFeaturesPanel() {
             </label>
             {imgOn && (
               <div className="space-y-2.5">
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <input
                     value={imgBaseUrl}
                     onChange={(e) => setImgBaseUrl(e.target.value)}
@@ -1260,6 +1271,215 @@ function DevToolsPanel() {
           )}
         </div>
       )}
+    </section>
+  )
+}
+
+/** v4.4：WebDAV 同步面板——坚果云 / Nextcloud / Alist 等，无需自建服务器 */
+function WebdavSyncPanel() {
+  const showToast = useStore((s) => s.showToast)
+  const refreshBooks = useStore((s) => s.refreshBooks)
+  const [url, setUrl] = useState('')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [enabled, setEnabled] = useState(false)
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
+  const [busy, setBusy] = useState<'save' | 'test' | 'sync' | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [progress, setProgress] = useState<string | null>(null)
+
+  useEffect(() => {
+    void window.api
+      .webdavConfigGet()
+      .then((c) => {
+        setUrl(c.url || '')
+        setUsername(c.username || '')
+        setPassword(c.password || '')
+        setEnabled(!!c.enabled)
+        setLastSyncAt(c.lastSyncAt ?? null)
+      })
+      .catch(() => {})
+  }, [])
+
+  useEffect(
+    () =>
+      window.api.onWebdavProgress((e) => {
+        setProgress(e.total > 0 ? `${e.message}（${e.current}/${e.total}）` : e.message)
+      }),
+    []
+  )
+
+  const errText = (e: unknown) => (typeof e === 'string' ? e : e instanceof Error ? e.message : String(e))
+  const formOk = url.trim().startsWith('http')
+
+  const handleSave = async () => {
+    if (busy) return
+    setBusy('save')
+    setMsg(null)
+    try {
+      const saved = await window.api.webdavConfigSave({
+        url: url.trim(),
+        username: username.trim(),
+        password,
+        enabled,
+        lastSyncAt
+      })
+      setUrl(saved.url)
+      setLastSyncAt(saved.lastSyncAt ?? null)
+      setMsg('同步设置已保存')
+    } catch (e) {
+      setMsg(`❌ 保存失败：${errText(e)}`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleTest = async () => {
+    if (!formOk || busy) return
+    setBusy('test')
+    setMsg(null)
+    try {
+      const r = await window.api.webdavTest(url.trim(), username.trim(), password)
+      setMsg(`✅ ${r}`)
+    } catch (e) {
+      setMsg(`❌ ${errText(e)}`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleSync = async () => {
+    if (!formOk || busy) return
+    const st = useStore.getState()
+    if (st.aiRunning || st.genState.running) {
+      showToast('请先等待当前 AI 任务结束')
+      return
+    }
+    if (
+      st.story &&
+      !window.confirm(
+        '同步会用服务器较新的版本覆盖本地同名书（覆盖前自动快照）。\n建议先保存并关闭当前书籍。现在关闭并同步吗？'
+      )
+    ) {
+      return
+    }
+    setBusy('sync')
+    setMsg(null)
+    setProgress('准备同步…')
+    try {
+      if (useStore.getState().story) await useStore.getState().closeBook({ skipAutoSync: true })
+      const r = await window.api.webdavSync()
+      await refreshBooks()
+      if (r.lastSyncAt) setLastSyncAt(r.lastSyncAt)
+      const text = `上传 ${r.uploaded} · 下载 ${r.downloaded} · 冲突 ${r.conflicts} · 跳过 ${r.skipped}${
+        r.errors.length ? ` · 失败 ${r.errors.length}` : ''
+      }`
+      setMsg(`${r.errors.length ? '⚠️' : '✅'} ${text}`)
+      setProgress(r.errors.length ? r.errors.join('\n') : '同步完成')
+      showToast(`WebDAV 同步完成：${text}`)
+    } catch (e) {
+      setMsg(`❌ 同步失败：${errText(e)}`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section
+      className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4 md:p-6"
+      style={{ animationDelay: '0.18s' }}
+    >
+      <h3 className="mb-2 flex items-center gap-2 text-sm font-bold">
+        <Icon name="web" size={15} className="text-[var(--accent)]" /> 数据同步 · WebDAV
+      </h3>
+      <p className="mb-4 text-xs leading-relaxed text-[var(--dim)]">
+        支持坚果云、Nextcloud、Alist 等 WebDAV 服务，PC 与安卓填同一地址即可同步。
+        每本书以整书归档上传；两端都改过时保留「同步冲突副本」，不会静默丢稿。
+        保存后静置 30 秒会自动上传本地较新的书；完整双向同步在启动、关书或退出时执行。
+      </p>
+
+      <div className="space-y-3">
+        <label className="block">
+          <span className="mb-1 block text-xs text-[var(--dim)]">WebDAV 地址</span>
+          <input
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://dav.jianguoyun.com/dav/小说工坊"
+            className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 text-xs outline-none transition-all focus:border-[var(--accent)]"
+          />
+        </label>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="mb-1 block text-xs text-[var(--dim)]">用户名</span>
+            <input
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+              placeholder="坚果云填登录邮箱"
+              className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 text-sm outline-none transition-all focus:border-[var(--accent)]"
+            />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-xs text-[var(--dim)]">密码 / 应用密码</span>
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="坚果云需在「安全选项」创建应用密码"
+              className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 text-sm outline-none transition-all focus:border-[var(--accent)]"
+            />
+          </label>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-[var(--dim)]">
+          <input
+            type="checkbox"
+            checked={enabled}
+            onChange={(e) => setEnabled(e.target.checked)}
+            className="accent-[var(--accent)]"
+          />
+          自动同步：保存后静置 30 秒、启动时（每 6 小时最多一次）、关闭书籍和退出应用时
+        </label>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => void handleSave()}
+            disabled={busy !== null}
+            className="btn-grad h-9 rounded-xl px-4 text-sm font-semibold text-white disabled:opacity-40"
+          >
+            {busy === 'save' ? '保存中…' : '保存设置'}
+          </button>
+          <button
+            onClick={() => void handleTest()}
+            disabled={!formOk || busy !== null}
+            className="h-9 rounded-xl border border-[var(--border)] px-4 text-sm transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {busy === 'test' ? '测试中…' : '测试连接'}
+          </button>
+          <button
+            onClick={() => void handleSync()}
+            disabled={!formOk || busy !== null}
+            className="h-9 rounded-xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-4 text-sm font-semibold text-[var(--accent)] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            {busy === 'sync' ? '同步中…' : '立即同步'}
+          </button>
+          {lastSyncAt && (
+            <span className="text-[11px] text-[var(--dim)]">
+              上次同步 {new Date(lastSyncAt).toLocaleString('zh-CN')}
+            </span>
+          )}
+        </div>
+
+        {msg && (
+          <p
+            className={`break-all text-xs leading-relaxed ${
+              msg.startsWith('❌') ? 'text-red-500' : msg.startsWith('⚠️') ? 'text-amber-500' : 'text-emerald-500'
+            }`}
+          >
+            {msg}
+          </p>
+        )}
+        {progress && <p className="whitespace-pre-wrap break-all text-[11px] text-[var(--dim)]">{progress}</p>}
+      </div>
     </section>
   )
 }

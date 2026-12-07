@@ -71,6 +71,23 @@ export interface PipelineConfig {
   maxReviseRounds: number
   /** 每章流水线自动提取/更新人物状态 */
   updateCharacters: boolean
+  /** v4.4：手动写作保存后自动刷新本章剧情档案（默认关闭） */
+  autoMemory?: boolean
+}
+
+/** v4.4：记忆维护进度事件 */
+export interface MemoryProgressEvent {
+  bookId: string
+  done: number
+  total: number
+  title: string
+}
+
+/** v4.4：记忆维护单章错误事件 */
+export interface MemoryErrorEvent {
+  bookId: string
+  title: string
+  error: string
 }
 
 /** 分层记忆条目 */
@@ -267,6 +284,38 @@ export interface ArchiveProgressEvent {
   total: number
 }
 
+/* ----- v4.3：存量书稿导入（txt/md） ----- */
+
+/** 导入预览：单章 */
+export interface ManuscriptChapterPreview {
+  title: string
+  wordCount: number
+}
+
+/** 导入预览：单卷 */
+export interface ManuscriptVolumePreview {
+  title: string
+  chapters: ManuscriptChapterPreview[]
+}
+
+/** 导入预览（不含正文） */
+export interface ManuscriptPreview {
+  title: string
+  volumes: ManuscriptVolumePreview[]
+  totalChapters: number
+  totalWords: number
+}
+
+/** 导入结果 */
+export interface ManuscriptImportResult {
+  ok: boolean
+  error?: string
+  bookId?: string
+  title?: string
+  totalChapters: number
+  totalWords: number
+}
+
 /* ----- v2.6 封面 ----- */
 
 /** 封面生成 API 配置（OpenAI-compatible images 端点） */
@@ -409,6 +458,33 @@ export interface GenRequest {
   maxTokens?: number
 }
 
+/* ----- v4.4：WebDAV 同步 ----- */
+
+export interface WebdavConfig {
+  url: string
+  username: string
+  password: string
+  /** 启动时自动同步 */
+  enabled: boolean
+  lastSyncAt?: string | null
+}
+
+export interface WebdavSyncSummary {
+  uploaded: number
+  downloaded: number
+  conflicts: number
+  skipped: number
+  errors: string[]
+  lastSyncAt: string
+}
+
+export interface WebdavProgressEvent {
+  phase: string
+  current: number
+  total: number
+  message: string
+}
+
 /** AI 操作模式 */
 export type AiMode = 'continue' | 'polish' | 'expand' | 'test'
 
@@ -457,6 +533,8 @@ export interface AiRequest {
   text: string
   /** 选中文本（润色/扩写用） */
   selText?: string
+  /** v4.3：选区指令的额外要求（如「更紧张一点」） */
+  instruction?: string
   /** 故事宪法（常驻注入） */
   constitution?: string
   /** 已匹配待注入的设定卡 */
@@ -647,6 +725,23 @@ export interface WorldEntryConflict {
   nameMatches: boolean
 }
 
+/* ----- v4.3：范围 / 平台化导出 ----- */
+
+/** 平台模板：通用 / 起点 / 番茄 / 晋江 */
+export type ExportPlatform = 'plain' | 'qidian' | 'fanqie' | 'jj'
+
+/** 导出范围与平台参数（全部缺省 = 全书通用导出） */
+export interface ExportOptions {
+  /** 只导出某一卷（卷 id；空 = 全部卷） */
+  volumeId?: string | null
+  /** 起始章（全书连续序号，1-based） */
+  chapterFrom?: number | null
+  /** 结束章（含） */
+  chapterTo?: number | null
+  /** 平台模板（仅 TXT 生效） */
+  platform?: ExportPlatform
+}
+
 /** 渲染进程可调用的 API（Tauri 适配层实现，同名同签名） */
 export interface Api {
   /* ----- v2.6：整书备份/导出归档 ----- */
@@ -664,6 +759,14 @@ export interface Api {
   onArchiveDone(listener: (name: string) => void): () => void
   /** archive://error 事件订阅 */
   onArchiveError(listener: (msg: string) => void): () => void
+
+  /* ----- v4.3：存量书稿导入（txt/md） ----- */
+  /** 打开文件选择对话框选 txt/md 书稿 */
+  pickManuscriptFile(): Promise<string | null>
+  /** 导入预检：识别分卷分章（只回标题与字数） */
+  manuscriptPreview(path: string): Promise<ManuscriptPreview>
+  /** 正式导入为新书；title 为空时用文件名 */
+  importManuscript(path: string, title?: string | null): Promise<ManuscriptImportResult>
 
   /* ----- v2.6：多书世界观共享 ----- */
   worldList(): Promise<WorldSummary[]>
@@ -729,8 +832,12 @@ export interface Api {
   genChapter(bookId: string, itemId: string): Promise<{ ok: boolean; error?: string; story?: Story }>
   /** 中止当前正在生成的章节 */
   genStop(): void
-  /** 导出全书（弹保存对话框；v2.3 支持 epub） */
-  exportBook(bookId: string, format: 'txt' | 'md' | 'epub'): Promise<{ ok: boolean; path?: string; error?: string }>
+  /** 导出全书（弹保存对话框；v2.3 支持 epub；v4.3 支持范围与平台模板） */
+  exportBook(
+    bookId: string,
+    format: 'txt' | 'md' | 'epub',
+    options?: ExportOptions
+  ): Promise<{ ok: boolean; path?: string; error?: string }>
   /** v3.2：导出创作地图（故事圣经 + 三级大纲，Markdown） */
   exportOutline(bookId: string, bookTitle: string): Promise<{ ok: boolean; path?: string; error?: string }>
 
@@ -741,6 +848,25 @@ export interface Api {
   /* ----- 分层记忆（v2） ----- */
   memoryGet(bookId: string, chapterId: string): Promise<StoryMemory>
   memoryUpdate(bookId: string, chapterId: string, layer: 'vol' | 'scene', text: string): Promise<Story>
+  /* ----- v4.4：记忆自动维护 ----- */
+  /** 刷新单章剧情档案（updateCharacters 默认 true），返回最新整书 */
+  memoryRefreshChapter(bookId: string, chapterId: string, updateCharacters?: boolean): Promise<Story>
+  /** 补全全书缺失的剧情档案（导入旧稿/手动写作章节） */
+  memoryRefreshMissing(bookId: string): Promise<Story>
+  /** v4.4：更新全书各卷的卷摘要（远层记忆） */
+  memoryRefreshVolumes(bookId: string): Promise<Story>
+  memoryRefreshAbort(): void
+  onMemoryProgress(listener: (e: MemoryProgressEvent) => void): () => void
+  onMemoryError(listener: (e: MemoryErrorEvent) => void): () => void
+
+  /* ----- v4.4：WebDAV 同步 ----- */
+  webdavConfigGet(): Promise<WebdavConfig>
+  webdavConfigSave(config: WebdavConfig): Promise<WebdavConfig>
+  webdavTest(url: string, username: string, password: string): Promise<string>
+  webdavSync(): Promise<WebdavSyncSummary>
+  /** v4.4：仅上传模式（保存后防抖同步，不下载、不推进同步时间） */
+  webdavSyncUploadOnly(): Promise<WebdavSyncSummary>
+  onWebdavProgress(listener: (e: WebdavProgressEvent) => void): () => void
 
   /* ----- 章末钩子挑选卡（v2.1） ----- */
   /** 采用指定钩子：替换正文末尾旧钩子段并写回章元数据，返回更新后的正文 */

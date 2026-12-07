@@ -13,8 +13,8 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 use crate::types::{
-    BackupSettings, BookMeta, ChapterBackupInfo, ChapterMeta, ExportResult, SaveChapterResult,
-    SnapshotInfo, Story, Volume,
+    BackupSettings, BookMeta, ChapterBackupInfo, ChapterMeta, ExportOptions, ExportResult,
+    SaveChapterResult, SnapshotInfo, Story, Volume,
 };
 
 /// 每章上次备份时间（3 分钟内不重复备份）
@@ -710,11 +710,17 @@ pub fn list_books(state: State<'_, AppState>) -> Result<Vec<BookMeta>, String> {
 pub fn create_book(state: State<'_, AppState>, title: String) -> Result<Story, String> {
     let dir = state.data_dir();
     let _g = write_lock(); // R3：create_book 内部 load→save 序列持锁
+    create_book_core(&dir, &title)
+}
+
+/// v4.3：建书核心（与 State/命令解耦，存量书稿导入复用）。
+/// 调用方需自行持有 write_lock；返回已完成落盘的 Story。
+pub fn create_book_core(data_dir: &Path, title: &str) -> Result<Story, String> {
     let id = Uuid::new_v4().to_string();
-    book_root(&dir, &id);
+    book_root(data_dir, &id);
     let mut story = Story {
         id: id.clone(),
-        title,
+        title: title.to_string(),
         created_at: now_iso(),
         updated_at: now_iso(),
         volumes: vec![Volume { id: Uuid::new_v4().to_string(), title: "第一卷".into(), chapters: vec![], outline: String::new() }],
@@ -738,7 +744,7 @@ pub fn create_book(state: State<'_, AppState>, title: String) -> Result<Story, S
         book_outline: String::new(),
         character_relations: vec![],
     };
-    save_story_to(&dir, &mut story)?;
+    save_story_to(data_dir, &mut story)?;
     Ok(story)
 }
 
@@ -1560,8 +1566,84 @@ pub fn export_book(state: State<'_, AppState>, book_id: String, path: String, fo
     export_book_core(&state.data_dir(), &book_id, &path, &format)
 }
 
+/// v4.3：范围 / 平台模板导出（txt / md）
+#[tauri::command]
+pub fn export_book_advanced(
+    state: State<'_, AppState>,
+    book_id: String,
+    path: String,
+    format: String,
+    options: Option<ExportOptions>,
+) -> Result<ExportResult, String> {
+    export_book_with(&state.data_dir(), &book_id, &path, &format, &options.unwrap_or_default())
+}
+
+/// 按范围参数筛出要导出的章节：返回 (卷下标, 章下标, 全书序号 1-based)
+fn select_export_chapters(story: &Story, opts: &ExportOptions) -> Vec<(usize, usize, u32)> {
+    let from = opts.chapter_from.unwrap_or(0);
+    let to = opts.chapter_to.unwrap_or(u32::MAX);
+    let volume_filter = opts.volume_id.as_deref().filter(|v| !v.is_empty());
+    let mut out = Vec::new();
+    let mut order = 0u32;
+    for (vi, v) in story.volumes.iter().enumerate() {
+        if let Some(vol) = volume_filter {
+            if v.id != vol {
+                order += v.chapters.len() as u32;
+                continue;
+            }
+        }
+        for (ci, _) in v.chapters.iter().enumerate() {
+            order += 1;
+            if order >= from && order <= to {
+                out.push((vi, ci, order));
+            }
+        }
+    }
+    out
+}
+
+fn platform_key(opts: &ExportOptions) -> &'static str {
+    match opts.platform.as_deref() {
+        Some("qidian") => "qidian",
+        Some("fanqie") => "fanqie",
+        Some("jj") => "jj",
+        _ => "plain",
+    }
+}
+
+/// 平台化正文排版：去掉空行；起点/晋江段首缩进两格，番茄段落空一行
+fn format_body_for_platform(content: &str, platform: &str) -> String {
+    let indent = matches!(platform, "qidian" | "jj");
+    let blank_between = platform == "fanqie";
+    let paragraphs: Vec<String> = content
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| {
+            let first = l.chars().next();
+            let already_indented = matches!(first, Some(' ' | '\u{3000}' | '\t'));
+            if indent && !already_indented {
+                format!("\u{3000}\u{3000}{}", l.trim_start())
+            } else {
+                l.trim_end().to_string()
+            }
+        })
+        .collect();
+    paragraphs.join(if blank_between { "\n\n" } else { "\n" })
+}
+
 /// 导出核心逻辑（与 State 解耦，便于单元测试）
 pub fn export_book_core(data_dir: &Path, book_id: &str, path: &str, format: &str) -> Result<ExportResult, String> {
+    export_book_with(data_dir, book_id, path, format, &ExportOptions::default())
+}
+
+/// v4.3：带范围 / 平台模板的导出（txt / md）
+pub fn export_book_with(
+    data_dir: &Path,
+    book_id: &str,
+    path: &str,
+    format: &str,
+    opts: &ExportOptions,
+) -> Result<ExportResult, String> {
     let dir = data_dir;
     // v2.9.5：format 白名单——此前任意值都当 txt，"epub" 传错入口会静默产出 txt 内容的假 epub
     let fmt = match format {
@@ -1570,37 +1652,41 @@ pub fn export_book_core(data_dir: &Path, book_id: &str, path: &str, format: &str
         other => return Err(format!("不支持的导出格式：{other}")),
     };
     let story = load_story_from(dir, book_id)?;
-    let mut parts: Vec<String> = Vec::new();
-    if fmt == "md" {
-        parts.push(format!("# {}", story.title));
-    } else {
-        parts.push(format!("{}\n", story.title));
+    let selected = select_export_chapters(&story, opts);
+    if selected.is_empty() {
+        return Err("所选范围内没有可导出的章节".into());
     }
-    let mut n = 0u32;
-    // v2.9.5：章节读失败不再导出空串——此前 unwrap_or_default 会让"导出成功"却缺章，
-    // 现在收集缺失/不可读章节一并报错，用户能看见是哪几章出问题
+    // Markdown 保持原有结构，平台模板只作用于 TXT
+    let platform = if fmt == "md" { "plain" } else { platform_key(opts) };
+    let mut parts: Vec<String> = Vec::new();
+    if platform == "plain" {
+        parts.push(if fmt == "md" { format!("# {}", story.title) } else { format!("{}\n", story.title) });
+    }
+    // v2.9.5：章节读失败不再导出空串——收集缺失/不可读章节一并报错，用户能看见是哪几章出问题
     let mut unreadable: Vec<String> = Vec::new();
-    for v in story.volumes.iter() {
-        if v.chapters.is_empty() {
-            continue;
+    let mut last_vol: Option<usize> = None;
+    for (vi, ci, order) in selected {
+        let v = &story.volumes[vi];
+        let c = &v.chapters[ci];
+        if last_vol != Some(vi) {
+            last_vol = Some(vi);
+            if platform == "plain" {
+                parts.push(if fmt == "md" { format!("\n## {}\n", v.title) } else { format!("\n\n【{}】\n", v.title) });
+            }
         }
-        parts.push(if fmt == "md" { format!("\n## {}\n", v.title) } else { format!("\n\n【{}】\n", v.title) });
-        for c in v.chapters.iter() {
-            n += 1;
-            let content = match fs::read_to_string(chapter_file(dir, book_id, &c.id)) {
-                Ok(s) => s,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-                Err(e) => {
-                    unreadable.push(format!("第{n}章 {}（{e}）", c.title));
-                    String::new()
-                }
-            };
-            parts.push(if fmt == "md" {
-                format!("\n### 第{n}章 {}\n\n{content}\n", c.title)
-            } else {
-                format!("\n第{n}章 {}\n\n{content}\n", c.title)
-            });
-        }
+        let content = match fs::read_to_string(chapter_file(dir, book_id, &c.id)) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                unreadable.push(format!("第{order}章 {}（{e}）", c.title));
+                String::new()
+            }
+        };
+        parts.push(match (fmt, platform) {
+            ("md", _) => format!("\n### 第{order}章 {}\n\n{content}\n", c.title),
+            (_, "plain") => format!("\n第{order}章 {}\n\n{content}\n", c.title),
+            _ => format!("第{order}章 {}\n{}\n\n", c.title, format_body_for_platform(&content, platform)),
+        });
     }
     if !unreadable.is_empty() {
         return Err(format!("有 {} 章正文读取失败，未导出：{}", unreadable.len(), unreadable.join("；")));
@@ -1728,7 +1814,21 @@ pub fn chapter_xhtml(title: &str, content: &str) -> String {
 
 /// EPUB 导出核心（与 State 解耦，便于单元测试）
 pub fn export_epub_core(data_dir: &Path, book_id: &str, path: &str) -> Result<ExportResult, String> {
+    export_epub_with(data_dir, book_id, path, &ExportOptions::default())
+}
+
+/// v4.3：带范围参数的 EPUB 导出；多卷时每卷先插一页卷名页
+pub fn export_epub_with(
+    data_dir: &Path,
+    book_id: &str,
+    path: &str,
+    opts: &ExportOptions,
+) -> Result<ExportResult, String> {
     let story = load_story_from(data_dir, book_id)?;
+    let selected = select_export_chapters(&story, opts);
+    if selected.is_empty() {
+        return Err("所选范围内没有可导出的章节".into());
+    }
     let mut builder = epub_builder::EpubBuilder::new(
         epub_builder::ZipLibrary::new().map_err(|e| format!("EPUB 打包器初始化失败：{e}"))?,
     )
@@ -1757,33 +1857,45 @@ pub fn export_epub_core(data_dir: &Path, book_id: &str, path: &str) -> Result<Ex
             .map_err(|e| format!("EPUB 封面嵌入失败：{e}"))?;
     }
 
-    let mut n = 0u32;
+    // 只有导出内容跨多卷时才插卷名页
+    let multi_volume = {
+        let mut vols: Vec<usize> = selected.iter().map(|(vi, _, _)| *vi).collect();
+        vols.sort_unstable();
+        vols.dedup();
+        vols.len() > 1
+    };
     let mut unreadable: Vec<String> = Vec::new();
-    for v in story.volumes.iter() {
-        if v.chapters.is_empty() {
-            continue;
+    let mut last_vol: Option<usize> = None;
+    for (vi, ci, order) in selected {
+        let v = &story.volumes[vi];
+        let c = &v.chapters[ci];
+        if last_vol != Some(vi) {
+            last_vol = Some(vi);
+            if multi_volume {
+                let vol_xhtml = chapter_xhtml(&v.title, "");
+                builder
+                    .add_content(
+                        epub_builder::EpubContent::new(format!("vol_{vi}.xhtml"), vol_xhtml.as_bytes())
+                            .title(v.title.clone()),
+                    )
+                    .map_err(|e| format!("EPUB 卷页写入失败：{e}"))?;
+            }
         }
-        for c in v.chapters.iter() {
-            n += 1;
-            let content = match fs::read_to_string(chapter_file(data_dir, book_id, &c.id)) {
-                Ok(s) => s,
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-                Err(e) => {
-                    unreadable.push(format!("第{n}章 {}（{e}）", c.title));
-                    String::new()
-                }
-            };
-            let xhtml = chapter_xhtml(&format!("第{n}章 {}", c.title), &content);
-            builder
-                .add_content(
-                    epub_builder::EpubContent::new(format!("chap_{n}.xhtml"), xhtml.as_bytes())
-                        .title(format!("第{n}章 {}", c.title)),
-                )
-                .map_err(|e| format!("EPUB 章节写入失败：{e}"))?;
-        }
-    }
-    if n == 0 {
-        return Err("该书还没有可导出的章节".into());
+        let content = match fs::read_to_string(chapter_file(data_dir, book_id, &c.id)) {
+            Ok(s) => s,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                unreadable.push(format!("第{order}章 {}（{e}）", c.title));
+                String::new()
+            }
+        };
+        let xhtml = chapter_xhtml(&format!("第{order}章 {}", c.title), &content);
+        builder
+            .add_content(
+                epub_builder::EpubContent::new(format!("chap_{order}.xhtml"), xhtml.as_bytes())
+                    .title(format!("第{order}章 {}", c.title)),
+            )
+            .map_err(|e| format!("EPUB 章节写入失败：{e}"))?;
     }
     if !unreadable.is_empty() {
         return Err(format!("有 {} 章正文读取失败，未导出：{}", unreadable.len(), unreadable.join("；")));
@@ -1812,6 +1924,17 @@ pub fn export_epub_core(data_dir: &Path, book_id: &str, path: &str) -> Result<Ex
 #[tauri::command]
 pub fn export_epub(state: State<'_, AppState>, book_id: String, path: String) -> Result<ExportResult, String> {
     export_epub_core(&state.data_dir(), &book_id, &path)
+}
+
+/// v4.3：范围导出 EPUB
+#[tauri::command]
+pub fn export_epub_advanced(
+    state: State<'_, AppState>,
+    book_id: String,
+    path: String,
+    options: Option<ExportOptions>,
+) -> Result<ExportResult, String> {
+    export_epub_with(&state.data_dir(), &book_id, &path, &options.unwrap_or_default())
 }
 
 #[tauri::command]
@@ -2809,6 +2932,56 @@ mod tests {
         let txt = fs::read_to_string(&txt_out).unwrap();
         assert!(txt.starts_with("测试之书"));
         assert!(!txt.contains("# "), "txt 导出不应带 markdown 标记");
+    }
+
+    #[test]
+    fn test_export_book_range_and_platform() {
+        let tmp = TempDir::new("export-range");
+        let book = "exr";
+        fs::create_dir_all(books_dir(tmp.path()).join(book).join("chapters")).unwrap();
+        let mut story = sample_story(book);
+        story.volumes[0].chapters.push(ChapterMeta {
+            id: "ch-2".into(),
+            title: "第二章".into(),
+            ..Default::default()
+        });
+        story.volumes.push(Volume {
+            id: "vol-2".into(),
+            title: "第二卷".into(),
+            chapters: vec![ChapterMeta { id: "ch-3".into(), title: "第三章".into(), ..Default::default() }],
+            ..Default::default()
+        });
+        save_story_to(tmp.path(), &mut story).unwrap();
+        fs::write(chapter_file(tmp.path(), book, "ch-1"), "甲段\n乙段").unwrap();
+        fs::write(chapter_file(tmp.path(), book, "ch-2"), "第二章正文").unwrap();
+        fs::write(chapter_file(tmp.path(), book, "ch-3"), "第三章正文").unwrap();
+
+        // 章节范围：只导出第 2 章
+        let out = tmp.path().join("range.txt");
+        let opts = ExportOptions { chapter_from: Some(2), chapter_to: Some(2), ..Default::default() };
+        export_book_with(tmp.path(), book, out.to_str().unwrap(), "txt", &opts).unwrap();
+        let txt = fs::read_to_string(&out).unwrap();
+        assert!(txt.contains("第2章 第二章"));
+        assert!(!txt.contains("甲段"));
+        assert!(!txt.contains("第三章正文"));
+
+        // 指定卷：只导出第二卷
+        let out2 = tmp.path().join("vol.txt");
+        let opts = ExportOptions { volume_id: Some("vol-2".into()), ..Default::default() };
+        export_book_with(tmp.path(), book, out2.to_str().unwrap(), "txt", &opts).unwrap();
+        let t2 = fs::read_to_string(&out2).unwrap();
+        assert!(t2.contains("第3章 第三章"));
+        assert!(!t2.contains("第二章正文"));
+
+        // 起点模板：无书名/卷名，段首缩进两格
+        let out3 = tmp.path().join("qidian.txt");
+        let opts = ExportOptions { platform: Some("qidian".into()), chapter_to: Some(1), ..Default::default() };
+        export_book_with(tmp.path(), book, out3.to_str().unwrap(), "txt", &opts).unwrap();
+        let t3 = fs::read_to_string(&out3).unwrap();
+        assert!(!t3.contains("测试之书"));
+        assert!(!t3.contains("【第一卷】"));
+        assert!(t3.contains("第1章 第一章"));
+        assert!(t3.contains("　　甲段"), "起点模板应补段首缩进：{t3}");
     }
 
     #[test]

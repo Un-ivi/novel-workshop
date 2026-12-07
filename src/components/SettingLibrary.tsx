@@ -340,7 +340,7 @@ export default function SettingLibrary() {
 
   if (!story) {
     return (
-      <div className="mx-auto max-w-5xl px-10 py-8">
+      <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
         <ViewHeader title="设定库" desc="角色的每一次出场，AI 都记得 —— 长篇一致性的根基" />
         <div className="animate-scale rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-12 text-center">
           <p className="text-4xl">👥</p>
@@ -364,7 +364,7 @@ export default function SettingLibrary() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader title="设定库" desc={`《${story.title}》· ${story.cards.length} 张设定卡 · 正文提到名称或别称时自动注入续写`}>
         <button
           onClick={() => setEditing({ card: newCard(tab), isNew: true })}
@@ -457,7 +457,7 @@ export default function SettingLibrary() {
           <span className="text-sm text-[var(--dim)]">还没有{active.label}，点这里或右上角新建</span>
         </button>
       ) : (
-        <div className="grid grid-cols-3 gap-5 pb-16">
+        <div className="grid grid-cols-1 gap-5 pb-16 sm:grid-cols-2 lg:grid-cols-3">
           {cards.map((c, i) => (
             <div
               key={c.id}

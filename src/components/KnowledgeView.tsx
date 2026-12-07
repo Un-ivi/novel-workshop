@@ -162,7 +162,7 @@ export default function KnowledgeView() {
 
   if (!story) {
     return (
-      <div className="mx-auto max-w-5xl px-10 py-8">
+      <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
         <ViewHeader title="知识库" desc="写到哪、查到哪——背景资料随用随拉，AI 不再瞎编" />
         <div className="animate-scale rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-12 text-center">
           <p className="text-4xl">🗄️</p>
@@ -192,7 +192,7 @@ export default function KnowledgeView() {
   })
 
   return (
-    <div className="mx-auto max-w-5xl px-10 py-8">
+    <div className="mx-auto max-w-5xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader
         title="知识库"
         desc={`《${story.title}》· ${(story.knowledge ?? []).length} 条知识 · 正文出现标题或别称时自动拉取注入`}

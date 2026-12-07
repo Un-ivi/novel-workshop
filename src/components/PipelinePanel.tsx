@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+﻿import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { diffLines } from '../shared/algorithms'
-import type { DiffRow } from '../shared/types'
+import type { DiffRow, MemoryProgressEvent } from '../shared/types'
 
 /* ---------- 阶段图标 ---------- */
 const STAGE_ICON: Record<string, string> = {
@@ -194,8 +194,16 @@ export default function PipelinePanel() {
   const pickerChapterId = useStore((s) => s.hookPickerChapterId)
   const hookPickerVisible = useStore((s) => s.hookPickerVisible)
   const openHookPicker = useStore((s) => s.openHookPicker)
+  const memoryBusy = useStore((s) => s.memoryBusy)
+  const applyMemoryRefresh = useStore((s) => s.applyMemoryRefresh)
+  const refreshVolumeMemory = useStore((s) => s.refreshVolumeMemory)
+  const showToast = useStore((s) => s.showToast)
   // v2.3（N2）：对比初稿弹窗目标章
   const [diffChapterId, setDiffChapterId] = useState<string | null>(null)
+  /* v4.4：全书补全记忆的进度 */
+  const [batchRunning, setBatchRunning] = useState(false)
+  const [memProgress, setMemProgress] = useState<MemoryProgressEvent | null>(null)
+  const [memErrors, setMemErrors] = useState(0)
 
   if (!story) return null
   const p = story.pipeline
@@ -214,6 +222,58 @@ export default function PipelinePanel() {
 
   const toggle = (key: 'plan' | 'draft' | 'critique' | 'revise') => () => {
     void updatePipeline({ [key]: !p[key] } as Partial<typeof p>)
+  }
+
+  // v4.4：缺少剧情档案的章节数（有正文但未入记忆链）
+  const bookChapters = story.volumes.flatMap((v) => v.chapters)
+  const missingMemory = bookChapters.filter((c) => {
+    if (c.wordCount === 0) return false
+    const e = story.memory.sceneSummaries.find((x) => x.key === c.id)
+    return !e || !e.text.trim()
+  }).length
+  const maintainedMemory = bookChapters.filter((c) => {
+    const e = story.memory.sceneSummaries.find((x) => x.key === c.id)
+    return !!e && !!e.text.trim()
+  }).length
+
+  /** v4.4：逐章补全缺失剧情档案（导入旧稿 / 手动写作章节） */
+  const runMemoryRefresh = async () => {
+    if (batchRunning || memoryBusy || genState.running || missingMemory === 0) return
+    if (
+      !window.confirm(
+        `将为 ${missingMemory} 个缺少剧情档案的章节逐章生成摘要，可能消耗少量额度。继续吗？`
+      )
+    ) {
+      return
+    }
+    setBatchRunning(true)
+    setMemErrors(0)
+    setMemProgress({ bookId: story.id, done: 0, total: missingMemory, title: '' })
+    const offProgress = window.api.onMemoryProgress((e) => {
+      if (e.bookId === story.id) setMemProgress(e)
+    })
+    const offError = window.api.onMemoryError((e) => {
+      if (e.bookId === story.id) setMemErrors((n) => n + 1)
+    })
+    try {
+      const fresh = await window.api.memoryRefreshMissing(story.id)
+      applyMemoryRefresh(fresh)
+      const left = fresh.volumes
+        .flatMap((v) => v.chapters)
+        .filter((c) => {
+          const e = fresh.memory.sceneSummaries.find((x) => x.key === c.id)
+          return !e || !e.text.trim()
+        }).length
+      showToast(left > 0 ? `记忆补全结束，仍有 ${left} 章未能生成` : '全书剧情档案已补全')
+    } catch (e) {
+      const msg = typeof e === 'string' ? e : e instanceof Error ? e.message : String(e)
+      showToast(`记忆补全失败：${msg}`)
+    } finally {
+      offProgress()
+      offError()
+      setBatchRunning(false)
+      setMemProgress(null)
+    }
   }
 
   return (
@@ -285,6 +345,17 @@ export default function PipelinePanel() {
             className="accent-[var(--accent)]"
           />
         </label>
+        <label className="ml-1 flex items-center gap-1.5 text-xs text-[var(--dim)]">
+          写作时自动维护记忆
+          <input
+            type="checkbox"
+            checked={!!p.autoMemory}
+            onChange={(e) => void updatePipeline({ autoMemory: e.target.checked })}
+            disabled={genState.running}
+            title="手动写作保存后静置 45 秒，自动刷新本章剧情档案（默认关闭，避免悄悄消耗额度）"
+            className="accent-[var(--accent)]"
+          />
+        </label>
         {genState.running && (
           <button
             onClick={() => stopGenerate()}
@@ -293,6 +364,47 @@ export default function PipelinePanel() {
             ⏹ 中断流水线
           </button>
         )}
+      </div>
+
+      {/* v4.4：记忆维护状态 + 补全入口（导入旧稿、手动写作的章节） */}
+      <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-[var(--border)] bg-[var(--panel2)] px-3 py-2">
+        <span className="text-[11px] text-[var(--dim)]">
+          🧠 已入链 {maintainedMemory} 章
+          {missingMemory > 0 ? ` · 缺 ${missingMemory} 章` : ' · 全部已维护'}
+          {memProgress && ` · 进度 ${memProgress.done}/${memProgress.total}`}
+          {memProgress?.title ? `（${memProgress.title}）` : ''}
+          {memErrors > 0 ? ` · 失败 ${memErrors} 章` : ''}
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          {batchRunning ? (
+            <button
+              onClick={() => window.api.memoryRefreshAbort()}
+              className="rounded-md bg-[var(--panel)] px-2.5 py-1 text-[11px] font-semibold text-[var(--dim)] transition-colors hover:text-red-500"
+            >
+              ⏹ 停止
+            </button>
+          ) : (
+            <>
+              {/* v4.4：远层记忆——把各章档案压缩成卷摘要 */}
+              <button
+                onClick={() => void refreshVolumeMemory()}
+                disabled={maintainedMemory === 0 || memoryBusy || genState.running}
+                title="把本卷各章剧情档案压缩成 200-300 字卷摘要（每卷一次调用），补充远层记忆"
+                className="rounded-md border border-[var(--border)] px-2.5 py-1 text-[11px] font-semibold text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {memoryBusy ? '更新中…' : '更新卷摘要'}
+              </button>
+              <button
+                onClick={() => void runMemoryRefresh()}
+                disabled={missingMemory === 0 || memoryBusy || genState.running}
+                title="为缺少剧情档案的章节逐章生成摘要，让后续章节的前情更准确"
+                className="rounded-md bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                补全缺失记忆
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* 阶段轨道 */}

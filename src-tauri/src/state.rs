@@ -28,6 +28,8 @@ pub struct AppState {
     pub cover_token: TokenSlot,
     /// 当前灵感任务（访谈/蓝图生成共用，互斥）的取消令牌（v2.8）
     pub inspiration_token: TokenSlot,
+    /// 当前记忆维护任务的取消令牌（v4.4）
+    pub memory_token: TokenSlot,
 }
 
 impl AppState {
@@ -57,6 +59,7 @@ impl AppState {
             revision_token: Mutex::new(None),
             cover_token: Mutex::new(None),
             inspiration_token: Mutex::new(None),
+            memory_token: Mutex::new(None),
         }
     }
 
