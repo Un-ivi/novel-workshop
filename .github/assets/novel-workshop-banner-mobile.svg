@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="680" viewBox="0 0 720 680" fill="none" role="img" aria-labelledby="title desc">
+  <title id="title">小说工坊 · 把灵感，写成长篇</title>
+  <desc id="desc">本地优先的 AI 长篇小说创作工作台，支持 Windows、Android 与 WebDAV 同步。</desc>
+  <defs>
+    <linearGradient id="bg" x1="30" y1="20" x2="690" y2="660" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0B1026"/>
+      <stop offset="0.55" stop-color="#171532"/>
+      <stop offset="1" stop-color="#29183F"/>
+    </linearGradient>
+    <linearGradient id="icon" x1="490" y1="58" x2="642" y2="244" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2D2B59"/>
+      <stop offset="1" stop-color="#11152F"/>
+    </linearGradient>
+    <linearGradient id="star" x1="545" y1="88" x2="590" y2="155" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#E4E5FF"/>
+      <stop offset="1" stop-color="#8E8CFA"/>
+    </linearGradient>
+    <linearGradient id="page" x1="510" y1="167" x2="625" y2="218" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F7F7FF"/>
+      <stop offset="1" stop-color="#C9CAF1"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(620 90) rotate(125) scale(410 360)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#927AF0" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#927AF0" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="44" height="44" patternUnits="userSpaceOnUse">
+      <path d="M44 0H0V44" stroke="#B8B7E8" stroke-opacity="0.045"/>
+    </pattern>
+    <filter id="shadow" x="448" y="28" width="240" height="270" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#050718" flood-opacity="0.48"/>
+    </filter>
+  </defs>
+
+  <rect x="1" y="1" width="718" height="678" rx="34" fill="url(#bg)" stroke="#A6A2EA" stroke-opacity="0.15" stroke-width="2"/>
+  <rect x="1" y="1" width="718" height="678" rx="34" fill="url(#grid)"/>
+  <rect x="1" y="1" width="718" height="678" rx="34" fill="url(#glow)"/>
+  <circle cx="674" cy="308" r="3" fill="#D6D4FF" fill-opacity="0.65"/>
+  <circle cx="420" cy="82" r="2" fill="#D6D4FF" fill-opacity="0.55"/>
+  <path d="M648 356H662M655 349V363" stroke="#C4C0FF" stroke-opacity="0.4" stroke-linecap="round"/>
+
+  <g font-family="'Noto Sans SC','Microsoft YaHei','PingFang SC',sans-serif">
+    <text x="48" y="70" fill="#B8B5E8" font-size="16" font-weight="600" letter-spacing="4">NOVEL WORKSHOP</text>
+    <rect x="48" y="94" width="46" height="4" rx="2" fill="#9C97F5"/>
+    <text x="44" y="166" fill="#F6F5FF" font-size="64" font-weight="700" letter-spacing="2">小说工坊</text>
+    <text x="48" y="224" fill="#E5E3F7" font-size="30" font-weight="500">把灵感，写成长篇。</text>
+    <text x="48" y="264" fill="#AAA8C6" font-size="20">本地优先的 AI 长篇小说创作工作台</text>
+
+    <g font-size="18" font-weight="500">
+      <rect x="48" y="310" width="130" height="44" rx="22" fill="#9994F2" fill-opacity="0.1" stroke="#AAA6FF" stroke-opacity="0.24"/>
+      <text x="113" y="338" fill="#D3D1F3" text-anchor="middle">灵感访谈</text>
+      <rect x="190" y="310" width="130" height="44" rx="22" fill="#9994F2" fill-opacity="0.1" stroke="#AAA6FF" stroke-opacity="0.24"/>
+      <text x="255" y="338" fill="#D3D1F3" text-anchor="middle">多卷蓝图</text>
+      <rect x="332" y="310" width="116" height="44" rx="22" fill="#9994F2" fill-opacity="0.1" stroke="#AAA6FF" stroke-opacity="0.24"/>
+      <text x="390" y="338" fill="#D3D1F3" text-anchor="middle">AI 续写</text>
+      <rect x="48" y="366" width="130" height="44" rx="22" fill="#9994F2" fill-opacity="0.1" stroke="#AAA6FF" stroke-opacity="0.24"/>
+      <text x="113" y="394" fill="#D3D1F3" text-anchor="middle">记忆维护</text>
+      <rect x="190" y="366" width="164" height="44" rx="22" fill="#9994F2" fill-opacity="0.1" stroke="#AAA6FF" stroke-opacity="0.24"/>
+      <text x="272" y="394" fill="#D3D1F3" text-anchor="middle">WebDAV 同步</text>
+    </g>
+
+    <rect x="48" y="456" width="624" height="112" rx="24" fill="#11152D" fill-opacity="0.88" stroke="#A7A2E4" stroke-opacity="0.22"/>
+    <circle cx="88" cy="512" r="18" fill="#8984E9" fill-opacity="0.18"/>
+    <path d="M80 512L86 518L97 504" stroke="#B9B5FF" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="124" y="504" fill="#E2E0F4" font-size="25" font-weight="500">从一句话，到每一章</text>
+    <text x="124" y="538" fill="#9290AF" font-size="19">创作链路完整，书稿始终由你掌握</text>
+
+    <text x="48" y="620" fill="#B5B2D0" font-size="20" text-anchor="start">灵感 → 蓝图 → 写作 → 记忆 → 改稿</text>
+    <text x="48" y="654" fill="#706E8D" font-size="13" letter-spacing="1.4">WINDOWS · ANDROID · LOCAL-FIRST</text>
+  </g>
+
+  <g filter="url(#shadow)">
+    <rect x="488" y="48" width="164" height="202" rx="40" fill="url(#icon)" stroke="#B4AFFC" stroke-opacity="0.36"/>
+    <rect x="497" y="57" width="146" height="184" rx="33" stroke="#E0DDFF" stroke-opacity="0.08"/>
+  </g>
+  <path d="M570 76C574 98 585 109 606 114C585 119 574 130 570 151C566 130 555 119 534 114C555 109 566 98 570 76Z" fill="url(#star)"/>
+  <path d="M513 169C532 163 550 165 569 175V215C550 205 532 203 513 209V169Z" fill="url(#page)"/>
+  <path d="M627 169C608 163 589 165 569 175V215C589 205 608 203 627 209V169Z" fill="url(#page)"/>
+  <path d="M569 175V215" stroke="#8885D4" stroke-width="2"/>
+  <path d="M526 178L554 184M526 188L554 194M585 184L613 178M585 194L613 188" stroke="#8D8BB9" stroke-opacity="0.48" stroke-width="3" stroke-linecap="round"/>
+  <path d="M577 166H590V199L583.5 193L577 199V166Z" fill="#8B87EA"/>
+</svg>

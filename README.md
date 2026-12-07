@@ -1,5 +1,8 @@
 <div align="center">
-  <img src=".github/assets/novel-workshop-banner.svg" alt="小说工坊 · 把灵感，写成长篇" width="100%" />
+  <picture>
+    <source media="(max-width: 600px)" srcset=".github/assets/novel-workshop-banner-mobile.svg" />
+    <img src=".github/assets/novel-workshop-banner.svg" alt="小说工坊 · 把灵感，写成长篇" width="100%" />
+  </picture>
 
   <br />
 
@@ -15,8 +18,7 @@
   <strong>不是只生成一段文字，而是陪你把一个想法写成一本书。</strong>
 
   <p>
-    从灵感访谈、多卷蓝图到逐章写作、记忆维护与全书改稿，<br />
-    为真正想写长篇小说的人，提供一条完整、可控的创作链路。
+    从灵感访谈、多卷蓝图到逐章写作、记忆维护与全书改稿，为真正想写长篇小说的人，提供一条完整、可控的创作链路。
   </p>
 
   <p>
@@ -38,55 +40,43 @@
 
 <br />
 
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <h3>01 · 把模糊想法理顺</h3>
-      <p>通过灵感访谈追问题材、人物与冲突，逐步形成故事种子和多卷蓝图。不是直接生成一大段文字，而是先想清楚要写什么。</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>02 · 让长篇有章可循</h3>
-      <p>全书大纲、分卷大纲与章节细纲层层展开，配合故事圣经统一约束人物、世界观、主线和叙事基调。</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>03 · 从第一章持续写下去</h3>
-      <p>AI 续写、选区润色、卡文助手与写作流水线协同工作，支持流式生成、自动修订、取消任务与中断恢复。</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="33%" valign="top">
-      <h3>04 · 记住前文发生过什么</h3>
-      <p>分层记忆自动维护人物状态、剧情档案、卷摘要与伏笔，支持单章刷新和缺失记忆批量补全，减少长篇后文“失忆”。</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>05 · 写完后真正改得动</h3>
-      <p>一致性审计、成稿体检、全书改稿指令、章节历史与差异对比，让修改不再意味着推倒重来。</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>06 · 让作品真正离开编辑器</h3>
-      <p>导出 TXT、EPUB、创作地图与整书归档，支持封面生成、自动备份和回收站，作品始终有路可退。</p>
-    </td>
-  </tr>
-</table>
+### 01 · 把模糊想法理顺
+
+通过灵感访谈追问题材、人物与冲突，逐步形成故事种子和多卷蓝图。不是直接生成一大段文字，而是先想清楚要写什么。
+
+### 02 · 让长篇有章可循
+
+全书大纲、分卷大纲与章节细纲层层展开，配合故事圣经统一约束人物、世界观、主线和叙事基调。
+
+### 03 · 从第一章持续写下去
+
+AI 续写、选区润色、卡文助手与写作流水线协同工作，支持流式生成、自动修订、取消任务与中断恢复。
+
+### 04 · 记住前文发生过什么
+
+分层记忆自动维护人物状态、剧情档案、卷摘要与伏笔，支持单章刷新和缺失记忆批量补全，减少长篇后文“失忆”。
+
+### 05 · 写完后真正改得动
+
+一致性审计、成稿体检、全书改稿指令、章节历史与差异对比，让修改不再意味着推倒重来。
+
+### 06 · 让作品真正离开编辑器
+
+导出 TXT、EPUB、创作地图与整书归档，支持封面生成、自动备份和回收站，作品始终有路可退。
 
 ## 在你的设备上，继续同一个故事
 
-<table>
-  <tr>
-    <td width="33%" valign="top">
-      <h3>Windows</h3>
-      <p>完整桌面创作体验，适合长时间写作、全书管理与批量改稿。敏感密钥使用 Windows DPAPI 加密保存。</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>Android</h3>
-      <p>手机与平板自适应布局，保留专业模式、AI 写作和记忆维护。通过系统 SAF 导入导出，密钥由 Android Keystore 保护。</p>
-    </td>
-    <td width="33%" valign="top">
-      <h3>WebDAV 同步</h3>
-      <p>支持坚果云、Nextcloud 与 Alist。启动、关书与 Windows 退出时双向同步，保存后防抖上传；冲突时保留副本，不静默丢稿。</p>
-    </td>
-  </tr>
-</table>
+### Windows
+
+完整桌面创作体验，适合长时间写作、全书管理与批量改稿。敏感密钥使用 Windows DPAPI 加密保存。
+
+### Android
+
+手机与平板自适应布局，保留专业模式、AI 写作和记忆维护。通过系统 SAF 导入导出，密钥由 Android Keystore 保护。
+
+### WebDAV 同步
+
+支持坚果云、Nextcloud 与 Alist。启动、关书与 Windows 退出时双向同步，保存后防抖上传；冲突时保留副本，不静默丢稿。
 
 > **本地优先，不代表封闭。** 书稿默认保存在本机；只有你主动使用的模型服务和 WebDAV 会联网。同步使用你自己的存储，不需要注册小说工坊账号。
 
@@ -100,10 +90,8 @@
 
 <br />
 
-| 平台 | 适用设备 | 安装包 |
-| --- | --- | --- |
-| Windows | Windows 10 / 11，x64 | [下载 NSIS 安装包](https://github.com/Un-ivi/novel-workshop/releases/latest) |
-| Android | Android 7.0 及以上，ARM64 | [下载签名 APK](https://github.com/Un-ivi/novel-workshop/releases/latest) |
+- **Windows · Windows 10 / 11，x64** — [下载 NSIS 安装包](https://github.com/Un-ivi/novel-workshop/releases/latest)
+- **Android · Android 7.0 及以上，ARM64** — [下载签名 APK](https://github.com/Un-ivi/novel-workshop/releases/latest)
 
 <details>
   <summary><strong>安装前请查看</strong></summary>
