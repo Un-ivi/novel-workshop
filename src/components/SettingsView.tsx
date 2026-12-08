@@ -810,58 +810,117 @@ export default function SettingsView() {
         </div>
       </section>
 
-      {/* v4.4.2：可用模型单独做成全屏列表页，点选后回填模型名并返回 */}
+      {/* v4.4.2：可用模型做成居中弹窗（复选框列表 + 搜索 + 获取），点选回填模型名 */}
       {modelPickerOpen && (
-        <div className="fixed inset-0 z-50 flex flex-col bg-[var(--bg)] animate-rise">
-          <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3">
-            <button
-              type="button"
-              onClick={() => setModelPickerOpen(false)}
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--dim)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
-              aria-label="返回"
-            >
-              ←
-            </button>
-            <h2 className="flex-1 text-base font-semibold">选择模型</h2>
-            <button
-              type="button"
-              onClick={() => void handleFetchModels()}
-              disabled={!baseUrl.trim() || !apiKey.trim() || loadingModels}
-              className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {loadingModels ? '获取中…' : '刷新列表'}
-            </button>
-          </div>
-          <div className="border-b border-[var(--border)] px-4 py-2">
-            <input
-              value={modelFilter}
-              onChange={(e) => setModelFilter(e.target.value)}
-              placeholder="搜索模型…"
-              className="h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 text-xs outline-none focus:border-[var(--accent)]"
-            />
-          </div>
-          <ul className="flex-1 overflow-auto">
-            {modelOptions
-              .filter((m) => m.toLowerCase().includes(modelFilter.trim().toLowerCase()))
-              .map((m) => (
-                <li key={m}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setModel(m)
-                      setSaved(false)
-                      setModelPickerOpen(false)
-                    }}
-                    className={`flex w-full items-center justify-between px-4 py-3 text-left text-sm transition-colors hover:bg-[var(--accent-soft)] ${
-                      m === model ? 'text-[var(--accent)]' : ''
-                    }`}
-                  >
-                    <span className="break-all">{m}</span>
-                    {m === model && <span className="ml-2 shrink-0">✓</span>}
-                  </button>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+          onClick={() => setModelPickerOpen(false)}
+        >
+          <div
+            className="flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-[var(--panel)] shadow-2xl animate-rise"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* 头部：标题 + 关闭 */}
+            <div className="flex items-center justify-between px-5 pt-5">
+              <h2 className="text-base font-bold">选择模型</h2>
+              <button
+                type="button"
+                onClick={() => setModelPickerOpen(false)}
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--dim)] transition-colors hover:bg-[var(--border)] hover:text-[var(--text)]"
+                aria-label="关闭"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="px-5 pb-3 pt-1 text-xs text-[var(--dim)]">
+              以下是模型提供商的可用模型，勾选的即为当前使用的模型。
+            </p>
+
+            {/* 工具栏：搜索 + 取消选择 + 获取 */}
+            <div className="flex items-center gap-2 px-5 pb-2">
+              <input
+                value={modelFilter}
+                onChange={(e) => setModelFilter(e.target.value)}
+                placeholder="搜索模型"
+                className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 text-xs outline-none transition-colors focus:border-[var(--accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setModel('')
+                  setSaved(false)
+                }}
+                className="h-9 shrink-0 rounded-lg border border-[var(--border)] px-3 text-xs text-[var(--dim)] transition-colors hover:bg-[var(--border)]"
+              >
+                取消选择
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleFetchModels()}
+                disabled={!baseUrl.trim() || !apiKey.trim() || loadingModels}
+                className="h-9 shrink-0 rounded-lg bg-[var(--accent)] px-3 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {loadingModels ? '获取中…' : '获取可用模型'}
+              </button>
+            </div>
+
+            {/* 列表：复选框 + 模型名（单选，勾选当前模型） */}
+            <ul className="min-h-[120px] flex-1 overflow-auto px-2 py-1">
+              {modelOptions
+                .filter((m) => m.toLowerCase().includes(modelFilter.trim().toLowerCase()))
+                .map((m) => {
+                  const checked = m === model
+                  return (
+                    <li key={m}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setModel(m)
+                          setSaved(false)
+                        }}
+                        className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors hover:bg-[var(--accent-soft)] ${
+                          checked ? 'text-[var(--accent)]' : ''
+                        }`}
+                      >
+                        <span
+                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border text-[10px] leading-none transition-colors ${
+                            checked
+                              ? 'border-[var(--accent)] bg-[var(--accent)] text-white'
+                              : 'border-[var(--border)] text-transparent'
+                          }`}
+                        >
+                          ✓
+                        </span>
+                        <span className="min-w-0 break-all">{m}</span>
+                      </button>
+                    </li>
+                  )
+                })}
+              {modelOptions.length === 0 && (
+                <li className="px-3 py-10 text-center text-xs text-[var(--dim)]">
+                  暂无模型，点右上角「获取可用模型」拉取
                 </li>
-              ))}
-          </ul>
+              )}
+            </ul>
+
+            {/* 底部：取消 + 确定 */}
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+              <button
+                type="button"
+                onClick={() => setModelPickerOpen(false)}
+                className="h-9 rounded-lg border border-[var(--border)] px-4 text-xs text-[var(--dim)] transition-colors hover:bg-[var(--border)]"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                onClick={() => setModelPickerOpen(false)}
+                className="h-9 rounded-lg bg-[var(--accent)] px-5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+              >
+                确定
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
