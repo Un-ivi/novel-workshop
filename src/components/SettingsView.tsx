@@ -41,18 +41,9 @@ export default function SettingsView() {
   const [modelOptions, setModelOptions] = useState<string[]>([])
   const [loadingModels, setLoadingModels] = useState(false)
   const [modelMsg, setModelMsg] = useState<string | null>(null)
-  /* v4.4.2：自制模型下拉（datalist 在安卓 WebView 里点不开），用面板替代 */
-  const [modelOpen, setModelOpen] = useState(false)
-  const modelWrapRef = useRef<HTMLDivElement>(null)
-  // 点击面板外部关闭下拉
-  useEffect(() => {
-    if (!modelOpen) return
-    const onDown = (e: PointerEvent) => {
-      if (modelWrapRef.current && !modelWrapRef.current.contains(e.target as Node)) setModelOpen(false)
-    }
-    window.addEventListener('pointerdown', onDown)
-    return () => window.removeEventListener('pointerdown', onDown)
-  }, [modelOpen])
+  /* v4.4.2：可用模型单独做成一个全屏列表页，点选后回填模型名 */
+  const [modelPickerOpen, setModelPickerOpen] = useState(false)
+  const [modelFilter, setModelFilter] = useState('')
   /* ----- v2：毒舌编辑预设 ----- */
   const [useEditor, setUseEditor] = useState(false)
   const [edBaseUrl, setEdBaseUrl] = useState('')
@@ -280,11 +271,12 @@ export default function SettingsView() {
     try {
       const list = await window.api.listModels(baseUrl.trim(), apiKey.trim())
       setModelOptions(list)
-      setModelOpen(true)
-      setModelMsg(`已获取 ${list.length} 个模型，点击右侧 ▼ 或输入框选择`)
+      setModelFilter('')
+      setModelPickerOpen(true)
+      setModelMsg(`已获取 ${list.length} 个模型，在列表页点选即可`)
     } catch (e) {
       setModelOptions([])
-      setModelOpen(false)
+      setModelPickerOpen(false)
       setModelMsg(`❌ 获取失败：${typeof e === 'string' ? e : String(e)}`)
     } finally {
       setLoadingModels(false)
@@ -437,60 +429,37 @@ export default function SettingsView() {
             <label className="block">
               <span className="mb-1 flex items-center justify-between text-xs text-[var(--dim)]">
                 <span>模型名</span>
-                <button
-                  type="button"
-                  onClick={() => void handleFetchModels()}
-                  disabled={!baseUrl.trim() || !apiKey.trim() || loadingModels}
-                  className="rounded-md px-1.5 py-0.5 text-[10px] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {loadingModels ? '获取中…' : '获取模型列表'}
-                </button>
+                <span className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModelFilter('')
+                      setModelPickerOpen(true)
+                    }}
+                    disabled={modelOptions.length === 0}
+                    className="rounded-md px-1.5 py-0.5 text-[10px] text-[var(--dim)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    列表
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleFetchModels()}
+                    disabled={!baseUrl.trim() || !apiKey.trim() || loadingModels}
+                    className="rounded-md px-1.5 py-0.5 text-[10px] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {loadingModels ? '获取中…' : '获取模型'}
+                  </button>
+                </span>
               </span>
-              {/* 自制下拉：datalist 在安卓 WebView 里点不开，改用可点击的弹层面板 */}
-              <div ref={modelWrapRef} className="relative">
-                <input
-                  value={model}
-                  onChange={(e) => {
-                    setModel(e.target.value)
-                    setSaved(false)
-                  }}
-                  onFocus={() => {
-                    if (modelOptions.length) setModelOpen(true)
-                  }}
-                  placeholder="deepseek-chat"
-                  className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 pr-9 text-xs outline-none transition-all focus:border-[var(--accent)]"
-                />
-                <button
-                  type="button"
-                  aria-label="选择模型"
-                  disabled={modelOptions.length === 0}
-                  onClick={() => setModelOpen((o) => !o)}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[10px] text-[var(--dim)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {modelOpen ? '▲' : '▼'}
-                </button>
-                {modelOpen && modelOptions.length > 0 && (
-                  <ul className="absolute z-30 mt-1 max-h-60 w-full overflow-auto rounded-xl border border-[var(--border)] bg-[var(--panel)] shadow-xl">
-                    {modelOptions.map((m) => (
-                      <li key={m}>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setModel(m)
-                            setSaved(false)
-                            setModelOpen(false)
-                          }}
-                          className={`block w-full px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--accent-soft)] ${
-                            m === model ? 'text-[var(--accent)]' : ''
-                          }`}
-                        >
-                          {m}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              <input
+                value={model}
+                onChange={(e) => {
+                  setModel(e.target.value)
+                  setSaved(false)
+                }}
+                placeholder="可手输，或点「获取模型」后在列表里选"
+                className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 text-xs outline-none transition-all focus:border-[var(--accent)]"
+              />
             </label>
           </div>
           {modelMsg && (
@@ -840,6 +809,61 @@ export default function SettingsView() {
           <span className="text-xs text-[var(--dim)]">你是导演，AI 是编剧 🎬</span>
         </div>
       </section>
+
+      {/* v4.4.2：可用模型单独做成全屏列表页，点选后回填模型名并返回 */}
+      {modelPickerOpen && (
+        <div className="fixed inset-0 z-50 flex flex-col bg-[var(--bg)] animate-rise">
+          <div className="flex items-center gap-3 border-b border-[var(--border)] px-4 py-3">
+            <button
+              type="button"
+              onClick={() => setModelPickerOpen(false)}
+              className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--dim)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)]"
+              aria-label="返回"
+            >
+              ←
+            </button>
+            <h2 className="flex-1 text-base font-semibold">选择模型</h2>
+            <button
+              type="button"
+              onClick={() => void handleFetchModels()}
+              disabled={!baseUrl.trim() || !apiKey.trim() || loadingModels}
+              className="rounded-lg border border-[var(--border)] px-2.5 py-1 text-[11px] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              {loadingModels ? '获取中…' : '刷新列表'}
+            </button>
+          </div>
+          <div className="border-b border-[var(--border)] px-4 py-2">
+            <input
+              value={modelFilter}
+              onChange={(e) => setModelFilter(e.target.value)}
+              placeholder="搜索模型…"
+              className="h-9 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 text-xs outline-none focus:border-[var(--accent)]"
+            />
+          </div>
+          <ul className="flex-1 overflow-auto">
+            {modelOptions
+              .filter((m) => m.toLowerCase().includes(modelFilter.trim().toLowerCase()))
+              .map((m) => (
+                <li key={m}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModel(m)
+                      setSaved(false)
+                      setModelPickerOpen(false)
+                    }}
+                    className={`flex w-full items-center justify-between px-4 py-3 text-left text-sm transition-colors hover:bg-[var(--accent-soft)] ${
+                      m === model ? 'text-[var(--accent)]' : ''
+                    }`}
+                  >
+                    <span className="break-all">{m}</span>
+                    {m === model && <span className="ml-2 shrink-0">✓</span>}
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
     </div>
   )
 }
