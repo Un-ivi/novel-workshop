@@ -41,6 +41,18 @@ export default function SettingsView() {
   const [modelOptions, setModelOptions] = useState<string[]>([])
   const [loadingModels, setLoadingModels] = useState(false)
   const [modelMsg, setModelMsg] = useState<string | null>(null)
+  /* v4.4.2：自制模型下拉（datalist 在安卓 WebView 里点不开），用面板替代 */
+  const [modelOpen, setModelOpen] = useState(false)
+  const modelWrapRef = useRef<HTMLDivElement>(null)
+  // 点击面板外部关闭下拉
+  useEffect(() => {
+    if (!modelOpen) return
+    const onDown = (e: PointerEvent) => {
+      if (modelWrapRef.current && !modelWrapRef.current.contains(e.target as Node)) setModelOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown)
+    return () => window.removeEventListener('pointerdown', onDown)
+  }, [modelOpen])
   /* ----- v2：毒舌编辑预设 ----- */
   const [useEditor, setUseEditor] = useState(false)
   const [edBaseUrl, setEdBaseUrl] = useState('')
@@ -268,9 +280,11 @@ export default function SettingsView() {
     try {
       const list = await window.api.listModels(baseUrl.trim(), apiKey.trim())
       setModelOptions(list)
-      setModelMsg(`已获取 ${list.length} 个模型，可在「模型名」输入框下拉选择`)
+      setModelOpen(true)
+      setModelMsg(`已获取 ${list.length} 个模型，点击右侧 ▼ 或输入框选择`)
     } catch (e) {
       setModelOptions([])
+      setModelOpen(false)
       setModelMsg(`❌ 获取失败：${typeof e === 'string' ? e : String(e)}`)
     } finally {
       setLoadingModels(false)
@@ -432,24 +446,53 @@ export default function SettingsView() {
                   {loadingModels ? '获取中…' : '获取模型列表'}
                 </button>
               </span>
-              <input
-                list="nw-model-options"
-                value={model}
-                onChange={(e) => {
-                  setModel(e.target.value)
-                  setSaved(false)
-                }}
-                placeholder="deepseek-chat"
-                className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 text-xs outline-none transition-all focus:border-[var(--accent)]"
-              />
+              {/* 自制下拉：datalist 在安卓 WebView 里点不开，改用可点击的弹层面板 */}
+              <div ref={modelWrapRef} className="relative">
+                <input
+                  value={model}
+                  onChange={(e) => {
+                    setModel(e.target.value)
+                    setSaved(false)
+                  }}
+                  onFocus={() => {
+                    if (modelOptions.length) setModelOpen(true)
+                  }}
+                  placeholder="deepseek-chat"
+                  className="h-10 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 pr-9 text-xs outline-none transition-all focus:border-[var(--accent)]"
+                />
+                <button
+                  type="button"
+                  aria-label="选择模型"
+                  disabled={modelOptions.length === 0}
+                  onClick={() => setModelOpen((o) => !o)}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-md text-[10px] text-[var(--dim)] transition-colors hover:bg-[var(--accent-soft)] hover:text-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {modelOpen ? '▲' : '▼'}
+                </button>
+                {modelOpen && modelOptions.length > 0 && (
+                  <ul className="absolute z-30 mt-1 max-h-60 w-full overflow-auto rounded-xl border border-[var(--border)] bg-[var(--panel)] shadow-xl">
+                    {modelOptions.map((m) => (
+                      <li key={m}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setModel(m)
+                            setSaved(false)
+                            setModelOpen(false)
+                          }}
+                          className={`block w-full px-3 py-2 text-left text-xs transition-colors hover:bg-[var(--accent-soft)] ${
+                            m === model ? 'text-[var(--accent)]' : ''
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </label>
           </div>
-          {/* v4.4.2：拉取到的模型列表做成输入框自动补全（仍可手输） */}
-          <datalist id="nw-model-options">
-            {modelOptions.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
           {modelMsg && (
             <p
               className={`text-xs leading-relaxed ${
