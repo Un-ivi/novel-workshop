@@ -4,7 +4,7 @@ import { version as appVersion } from '../../package.json'
 import { useStore } from '../store'
 import { IS_ANDROID } from '../api/tauri'
 import { ViewHeader, ThemeSwitcher, Icon } from './Common'
-import type { AiMode, ArchiveCheckResult, ArchiveProgressEvent, PerfResult, SnapshotInfo } from '../shared/types'
+import type { AiMode, ArchiveCheckResult, ArchiveProgressEvent, LlmConfig, PerfResult, ProviderProfile, SnapshotInfo } from '../shared/types'
 
 const PROVIDERS = [
   { key: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', desc: '性价比高，中文创作能力强' },
@@ -35,6 +35,12 @@ export default function SettingsView() {
   const [baseUrl, setBaseUrl] = useState(PROVIDERS[0].baseUrl)
   const [apiKey, setApiKey] = useState('')
   const [model, setModel] = useState(PROVIDERS[0].model)
+  /* v4.4.2：每个服务商各自保存的凭据；切换时先把当前表单存进本表，再读目标服务商 */
+  const [providerProfiles, setProviderProfiles] = useState<Record<string, ProviderProfile>>({})
+  /* v4.4.2：从服务商 /models 拉到的可选模型列表（输入框下拉用） */
+  const [modelOptions, setModelOptions] = useState<string[]>([])
+  const [loadingModels, setLoadingModels] = useState(false)
+  const [modelMsg, setModelMsg] = useState<string | null>(null)
   /* ----- v2：毒舌编辑预设 ----- */
   const [useEditor, setUseEditor] = useState(false)
   const [edBaseUrl, setEdBaseUrl] = useState('')
@@ -98,6 +104,14 @@ export default function SettingsView() {
       setPriceInput(config.priceInput ? String(config.priceInput) : '')
       setPriceOutput(config.priceOutput ? String(config.priceOutput) : '')
       setMaxOut(config.maxOutputTokens ? String(config.maxOutputTokens) : '')
+      // v4.4.2：载入各服务商独立凭据；当前激活的服务商也写一份进表，保证切走再切回原样
+      const seeded: Record<string, ProviderProfile> = { ...(config.providerProfiles ?? {}) }
+      seeded[providerKey] = {
+        baseUrl: config.baseUrl || preset.baseUrl,
+        apiKey: config.apiKey || '',
+        model: config.model || preset.model
+      }
+      setProviderProfiles(seeded)
     }
   }, [config])
 
@@ -112,13 +126,81 @@ export default function SettingsView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [budget?.monthLabel])
 
-  const pickProvider = (p: (typeof PROVIDERS)[number]) => {
-    setProvider(p.key)
-    if (p.key !== 'custom') {
-      setBaseUrl(p.baseUrl)
-      setModel(p.model)
+  /**
+   * v4.4.2：组装完整 LlmConfig（主模型 + 各服务商独立凭据 + 编辑/写作预设 + 单价）。
+   * 保存配置与切换服务商共用，保证 providerProfiles 始终与主模型一致落盘。
+   */
+  const buildFullConfig = (
+    overrides: {
+      provider?: string
+      baseUrl?: string
+      apiKey?: string
+      model?: string
+      providerProfiles?: Record<string, ProviderProfile>
+    } = {}
+  ): LlmConfig => {
+    const prov = overrides.provider ?? provider
+    const bu = overrides.baseUrl ?? baseUrl
+    const ak = overrides.apiKey ?? apiKey
+    const md = overrides.model ?? model
+    const profiles =
+      overrides.providerProfiles ?? { ...providerProfiles, [prov]: { baseUrl: bu, apiKey: ak, model: md } }
+    return {
+      provider: prov,
+      baseUrl: bu.trim(),
+      apiKey: ak.trim(),
+      model: md.trim(),
+      providerProfiles: profiles,
+      editor:
+        useEditor && edModel.trim()
+          ? {
+              provider: 'custom',
+              baseUrl: edBaseUrl.trim() || bu.trim(),
+              apiKey: edApiKey.trim() || ak.trim(),
+              model: edModel.trim()
+            }
+          : undefined,
+      drafter:
+        useDrafter && drModel.trim()
+          ? {
+              provider: 'custom',
+              baseUrl: drBaseUrl.trim() || bu.trim(),
+              apiKey: drApiKey.trim() || ak.trim(),
+              model: drModel.trim()
+            }
+          : undefined,
+      priceInput: Math.max(0, Number(priceInput) || 0),
+      priceOutput: Math.max(0, Number(priceOutput) || 0),
+      maxOutputTokens: Number(maxOut) > 0 ? Math.round(Number(maxOut)) : null
     }
-    setSaved(false)
+  }
+
+  /**
+   * v4.4.2：切换服务商时，把当前表单存进该服务商的独立槽位并落盘，
+   * 再读出目标服务商上次保存的配置；未保存过则用预设地址/模型、密钥留空。
+   */
+  const pickProvider = async (p: (typeof PROVIDERS)[number]) => {
+    if (p.key === provider) return
+    const next: Record<string, ProviderProfile> = {
+      ...providerProfiles,
+      [provider]: { baseUrl, apiKey, model }
+    }
+    const saved = next[p.key]
+    const t = saved ? saved : { baseUrl: p.baseUrl, apiKey: '', model: p.model }
+    try {
+      await saveConfig(
+        buildFullConfig({ provider: p.key, baseUrl: t.baseUrl, apiKey: t.apiKey, model: t.model, providerProfiles: next })
+      )
+    } catch {
+      /* 落盘失败不阻断表单切换，下次点保存会再写 */
+    }
+    setProvider(p.key)
+    setBaseUrl(t.baseUrl)
+    setApiKey(t.apiKey)
+    setModel(t.model)
+    setProviderProfiles(next)
+    setModelOptions([])
+    setModelMsg(null)
   }
 
   /**
@@ -168,40 +250,31 @@ export default function SettingsView() {
 
   const handleSave = async () => {
     if (!baseUrl.trim() || !model.trim()) return
-    // v2.3（R7 双保险）：编辑模型的 apiKey/baseUrl 留空时回填主模型对应字段——
-    // 「留空则沿用主模型」语义此前在保存时会写出空字符串，resolve_editor 之外再补一道
-    await saveConfig({
-      provider,
-      baseUrl: baseUrl.trim(),
-      apiKey: apiKey.trim(),
-      model: model.trim(),
-      editor: useEditor && edModel.trim()
-        ? {
-            provider: 'custom',
-            baseUrl: edBaseUrl.trim() || baseUrl.trim(),
-            apiKey: edApiKey.trim() || apiKey.trim(),
-            model: edModel.trim()
-          }
-        : undefined,
-      // v2.10：写作模型预设（留空字段沿用主模型）
-      drafter: useDrafter && drModel.trim()
-        ? {
-            provider: 'custom',
-            baseUrl: drBaseUrl.trim() || baseUrl.trim(),
-            apiKey: drApiKey.trim() || apiKey.trim(),
-            model: drModel.trim()
-          }
-        : undefined,
-      priceInput: Math.max(0, Number(priceInput) || 0),
-      priceOutput: Math.max(0, Number(priceOutput) || 0),
-      maxOutputTokens: Number(maxOut) > 0 ? Math.round(Number(maxOut)) : null
-    })
+    // v4.4.2：buildFullConfig 统一组装（含各服务商独立凭据与编辑/写作预设回填）
+    await saveConfig(buildFullConfig())
     // v2.10：预算与单价一起保存（单价变了，口径可能从 token 切回 cny）
     if (budgetVal.trim() && Number(budgetVal) >= 0) {
       await setBudget(Number(budgetVal), budgetUnit, budgetBlock)
     }
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
+  }
+
+  /** v4.4.2：拉取当前服务商的模型列表（GET /models），供输入框下拉选择 */
+  const handleFetchModels = async () => {
+    if (!baseUrl.trim() || !apiKey.trim() || loadingModels) return
+    setLoadingModels(true)
+    setModelMsg(null)
+    try {
+      const list = await window.api.listModels(baseUrl.trim(), apiKey.trim())
+      setModelOptions(list)
+      setModelMsg(`已获取 ${list.length} 个模型，可在「模型名」输入框下拉选择`)
+    } catch (e) {
+      setModelOptions([])
+      setModelMsg(`❌ 获取失败：${typeof e === 'string' ? e : String(e)}`)
+    } finally {
+      setLoadingModels(false)
+    }
   }
 
   /** v2.9.4：清理测试监听与超时定时器（卸载时也执行，防泄漏） */
@@ -348,8 +421,19 @@ export default function SettingsView() {
               />
             </label>
             <label className="block">
-              <span className="mb-1 block text-xs text-[var(--dim)]">模型名</span>
+              <span className="mb-1 flex items-center justify-between text-xs text-[var(--dim)]">
+                <span>模型名</span>
+                <button
+                  type="button"
+                  onClick={() => void handleFetchModels()}
+                  disabled={!baseUrl.trim() || !apiKey.trim() || loadingModels}
+                  className="rounded-md px-1.5 py-0.5 text-[10px] text-[var(--accent)] transition-colors hover:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {loadingModels ? '获取中…' : '获取模型列表'}
+                </button>
+              </span>
               <input
+                list="nw-model-options"
                 value={model}
                 onChange={(e) => {
                   setModel(e.target.value)
@@ -360,6 +444,21 @@ export default function SettingsView() {
               />
             </label>
           </div>
+          {/* v4.4.2：拉取到的模型列表做成输入框自动补全（仍可手输） */}
+          <datalist id="nw-model-options">
+            {modelOptions.map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+          {modelMsg && (
+            <p
+              className={`text-xs leading-relaxed ${
+                modelMsg.startsWith('❌') ? 'rounded-lg bg-red-500/10 px-3 py-2 text-red-400' : 'text-[var(--dim)]'
+              }`}
+            >
+              {modelMsg}
+            </p>
+          )}
         </div>
 
         {/* 操作 */}

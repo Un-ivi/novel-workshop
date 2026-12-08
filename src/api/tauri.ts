@@ -266,6 +266,8 @@ const api: Api = {
   /* ----- LLM 配置与流式 AI ----- */
   loadConfig: () => invoke<LlmConfig | null>('load_config'),
   saveConfig: (config) => invoke<void>('save_config', { config }),
+  // v4.4.2：拉取服务商模型列表（GET /models），供设置页下拉选择
+  listModels: (baseUrl: string, apiKey: string) => invoke<string[]>('list_models', { baseUrl, apiKey }),
   aiStart: (req: AiRequest) => invoke<{ ok: boolean; error?: string }>('llm_run', { req }),
   aiAbort: (requestId) => {
     void invoke('llm_abort', { requestId })

@@ -370,6 +370,15 @@ pub struct WebdavSyncSummary {
 
 /* ---------- LLM ---------- */
 
+/// v4.4.2：单个服务商的独立凭据（key → baseUrl/model），切换服务商时各自记忆
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProviderProfile {
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LlmConfig {
@@ -377,6 +386,9 @@ pub struct LlmConfig {
     pub base_url: String,
     pub api_key: String,
     pub model: String,
+    /// v4.4.2：每个服务商各自保存的凭据，切换时互不覆盖；旧配置缺省空表
+    #[serde(default)]
+    pub provider_profiles: BTreeMap<String, ProviderProfile>,
     /// 毒舌编辑预设（缺省回落主模型）
     pub editor: Option<Box<LlmConfig>>,
     /// v2.10：写作模型预设（初稿/摘要/伏笔/人物/续写/润色/扩写；缺省回落主模型）

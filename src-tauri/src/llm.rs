@@ -183,6 +183,14 @@ fn transform_config_keys(v: &mut Value, encrypt: bool) -> Result<(), String> {
             apply(x, encrypt)?;
         }
     }
+    // v4.4.2：providerProfiles 下每个服务商的 apiKey 同样加密落盘
+    if let Some(profiles) = obj.get_mut("providerProfiles").and_then(Value::as_object_mut) {
+        for (_, entry) in profiles.iter_mut() {
+            if let Some(x) = entry.as_object_mut().and_then(|o| o.get_mut("apiKey")) {
+                apply(x, encrypt)?;
+            }
+        }
+    }
     // v4.4：WebDAV 密码同样加密落盘
     if let Some(x) = obj
         .get_mut("webdav")
@@ -262,6 +270,46 @@ pub fn load_config(state: State<'_, AppState>) -> Result<Option<LlmConfig>, Stri
 #[tauri::command]
 pub fn save_config(state: State<'_, AppState>, config: LlmConfig) -> Result<(), String> {
     save_config_file(&state, &config)
+}
+
+/// v4.4.2：拉取服务商的模型列表（OpenAI 兼容 GET /models），供设置页下拉选择
+#[tauri::command]
+pub async fn list_models(base_url: String, api_key: String) -> Result<Vec<String>, String> {
+    let base = base_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("Base URL 为空".into());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("HTTP 客户端创建失败：{e}"))?;
+    let mut req = client.get(format!("{base}/models"));
+    if !api_key.trim().is_empty() {
+        req = req.bearer_auth(api_key.trim());
+    }
+    let resp = req.send().await.map_err(|e| format!("请求失败：{e}"))?;
+    let status = resp.status();
+    let text = resp.text().await.map_err(|e| format!("读取响应失败：{e}"))?;
+    if !status.is_success() {
+        let snippet = text.chars().take(300).collect::<String>();
+        return Err(format!("HTTP {}：{}", status.as_u16(), snippet));
+    }
+    let v: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("解析模型列表失败：{e}"))?;
+    let mut out: Vec<String> = v
+        .get("data")
+        .and_then(|d| d.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|m| m.get("id").and_then(|id| id.as_str()).map(|s| s.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out.dedup();
+    if out.is_empty() {
+        return Err("未返回任何模型，请检查地址与密钥".into());
+    }
+    Ok(out)
 }
 
 /* ---------- 用量记录（v2.2） ---------- */

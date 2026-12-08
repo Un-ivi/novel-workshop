@@ -488,6 +488,13 @@ export interface WebdavProgressEvent {
 /** AI 操作模式 */
 export type AiMode = 'continue' | 'polish' | 'expand' | 'test'
 
+/** v4.4.2：单个服务商的独立凭据（切换服务商时各自记忆） */
+export interface ProviderProfile {
+  baseUrl: string
+  apiKey: string
+  model: string
+}
+
 /** 用户本地保存的 LLM 配置（OpenAI 兼容协议） */
 export interface LlmConfig {
   /** 提供商标识：deepseek / kimi / glm / qwen / custom */
@@ -496,6 +503,8 @@ export interface LlmConfig {
   baseUrl: string
   apiKey: string
   model: string
+  /** v4.4.2：每个服务商各自保存的凭据，key 为 provider；切换时互不覆盖 */
+  providerProfiles?: Record<string, ProviderProfile>
   /** 毒舌编辑预设（可选，缺省回落主模型） */
   editor?: LlmConfig
   /** v2.10：写作模型预设（初稿/摘要/伏笔/人物/续写/润色/扩写；缺省回落主模型） */
@@ -819,6 +828,8 @@ export interface Api {
   /* ----- LLM 配置与流式 AI ----- */
   loadConfig(): Promise<LlmConfig | null>
   saveConfig(config: LlmConfig): Promise<void>
+  /** v4.4.2：拉取服务商模型列表（GET /models） */
+  listModels(baseUrl: string, apiKey: string): Promise<string[]>
   aiStart(req: AiRequest): Promise<{ ok: boolean; error?: string }>
   aiAbort(requestId: string): void
   onAiChunk(listener: AiChunkListener): () => void

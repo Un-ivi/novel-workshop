@@ -158,6 +158,7 @@ macro_rules! app_handlers {
             llm::get_budget_overview,
             llm::set_budget,
             llm::save_config,
+            llm::list_models,
             llm::llm_run,
             llm::llm_abort,
             llm::llm_generate,
