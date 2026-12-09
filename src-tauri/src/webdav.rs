@@ -21,7 +21,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::state::AppState;
-use crate::types::{BookMeta, WebdavConfig, WebdavSyncSummary};
+use crate::types::{BookMeta, WebdavConfig, WebdavSyncSummary, WorldMeta};
+use crate::worlds::{build_world_package, import_world_package_with_id, WorldPackage};
 
 /// 防止两端同时点「立即同步」
 static SYNCING: AtomicBool = AtomicBool::new(false);
@@ -40,6 +41,8 @@ struct RemoteManifest {
     version: u32,
     updated_at: String,
     books: BTreeMap<String, RemoteBook>,
+    /// v4.4.5：共享世界观库清单（旧 manifest 无此字段 → 空表）
+    worlds: BTreeMap<String, RemoteWorld>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -47,6 +50,15 @@ struct RemoteManifest {
 struct RemoteBook {
     id: String,
     title: String,
+    updated_at: String,
+    file_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RemoteWorld {
+    id: String,
+    name: String,
     updated_at: String,
     file_name: String,
 }
@@ -318,6 +330,50 @@ fn import_downloaded(
     r.map(|_| ())
 }
 
+/* ---------- v4.4.5：共享世界观库同步 ---------- */
+
+/// 收集本地共享世界观库（目录名须与 world.json 的 id 一致，避免上传/覆盖错位）
+fn collect_local_worlds(dir: &Path) -> Result<Vec<WorldMeta>, String> {
+    let root = crate::storage::worlds_root(dir);
+    let rd = match fs::read_dir(&root) {
+        Ok(rd) => rd,
+        Err(_) => return Ok(Vec::new()), // 还没有任何世界观库
+    };
+    let mut out = Vec::new();
+    for entry in rd.filter_map(|e| e.ok()) {
+        let wroot = entry.path();
+        if !wroot.is_dir() || !wroot.join("world.json").exists() {
+            continue;
+        }
+        if let Ok(meta) = crate::worlds::load_world_meta(&wroot) {
+            if entry.file_name().to_string_lossy() == meta.id {
+                out.push(meta);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// 下载单个世界观库包（JSON）
+async fn download_world_package(
+    client: &Client,
+    cfg: &WebdavConfig,
+    root: &str,
+    world_id: &str,
+) -> Result<WorldPackage, String> {
+    let url = format!("{root}/worlds/{world_id}.json");
+    let resp = request(client, cfg, Method::GET, &url)
+        .send()
+        .await
+        .map_err(|e| format!("下载世界观库失败：{e}"))?;
+    let st = resp.status();
+    if !st.is_success() {
+        return Err(http_err("下载世界观库", st));
+    }
+    let text = resp.text().await.map_err(|e| format!("下载世界观库失败：{e}"))?;
+    serde_json::from_str::<WorldPackage>(&text).map_err(|e| format!("世界观包解析失败：{e}"))
+}
+
 #[tauri::command]
 pub async fn webdav_sync(
     app: AppHandle,
@@ -367,6 +423,7 @@ pub(crate) async fn sync_core(
     emit_progress(app, "prepare", 0, 1, "正在连接 WebDAV…");
     ensure_collection(&client, &cfg, &root).await?;
     ensure_collection(&client, &cfg, &format!("{root}/books")).await?;
+    ensure_collection(&client, &cfg, &format!("{root}/worlds")).await?;
 
     let mut manifest = fetch_manifest(&client, &cfg, &root).await?.unwrap_or_default();
     manifest.format = "nw-sync".into();
@@ -382,11 +439,28 @@ pub(crate) async fn sync_core(
         .cloned()
         .collect();
 
-    let total = if download {
-        (locals.len() + remote_only.len()) as u32
+    // v4.4.5：共享世界观库（顶层 shared-worlds/，不随书打包）
+    let local_worlds = collect_local_worlds(dir)?;
+    let local_world_ids: std::collections::BTreeSet<String> =
+        local_worlds.iter().map(|w| w.id.clone()).collect();
+    let remote_only_worlds: Vec<RemoteWorld> = manifest
+        .worlds
+        .values()
+        .filter(|r| !local_world_ids.contains(&r.id))
+        .cloned()
+        .collect();
+
+    let book_total = if download {
+        locals.len() + remote_only.len()
     } else {
-        locals.len() as u32
+        locals.len()
     };
+    let world_total = if download {
+        local_worlds.len() + remote_only_worlds.len()
+    } else {
+        local_worlds.len()
+    };
+    let total = (book_total + world_total) as u32;
     let mut summary = WebdavSyncSummary::default();
     let last_sync = cfg.last_sync_at.clone();
     let mut current = 0u32;
@@ -507,6 +581,151 @@ pub(crate) async fn sync_core(
                 emit_progress(app, "download", current, total, &format!("《{}》已下载", rb.title));
             }
             Err(e) => summary.errors.push(format!("《{}》下载：{e}", rb.title)),
+        }
+    }
+
+    // v4.4.5：共享世界观库同步（与书同一套策略：按 updatedAt 单向传输，冲突留副本）
+    for wm in &local_worlds {
+        current += 1;
+        let remote = manifest.worlds.get(&wm.id).cloned();
+        let local_changed = match last_sync.as_deref() {
+            Some(l) => wm.updated_at.as_str() > l,
+            None => true,
+        };
+        let remote_changed = match (&remote, last_sync.as_deref()) {
+            (Some(r), Some(l)) => r.updated_at.as_str() > l,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let is_conflict = remote
+            .as_ref()
+            .map(|r| local_changed && remote_changed && r.updated_at != wm.updated_at)
+            .unwrap_or(false);
+
+        if !download {
+            let remote_blocks = remote
+                .as_ref()
+                .map(|r| remote_changed || r.updated_at.as_str() >= wm.updated_at.as_str())
+                .unwrap_or(false);
+            if remote_blocks {
+                summary.skipped += 1;
+                continue;
+            }
+        } else if let Some(r) = remote.as_ref() {
+            if is_conflict {
+                // 远端版本另存为新库副本（新 id），再用本地版本覆盖远端
+                let result = async {
+                    let pkg = download_world_package(&client, &cfg, &root, &r.id).await?;
+                    let new_id = format!("w_{}", uuid::Uuid::new_v4().simple());
+                    let title = format!(
+                        "{}（同步冲突 {}）",
+                        r.name,
+                        chrono::Local::now().format("%m-%d %H:%M")
+                    );
+                    import_world_package_with_id(dir, &pkg, &new_id, Some(&title))
+                }
+                .await;
+                match result {
+                    Ok(_) => {
+                        summary.conflicts += 1;
+                        emit_progress(
+                            app,
+                            "conflict",
+                            current,
+                            total,
+                            &format!("世界观库《{}》发现两端修改，已保留冲突副本", wm.name),
+                        );
+                    }
+                    Err(e) => {
+                        summary.errors.push(format!("世界观库《{}》冲突副本：{e}", wm.name));
+                        continue;
+                    }
+                }
+            } else if wm.updated_at <= r.updated_at {
+                if wm.updated_at < r.updated_at {
+                    let result = async {
+                        let pkg = download_world_package(&client, &cfg, &root, &r.id).await?;
+                        import_world_package_with_id(dir, &pkg, &r.id, None)
+                    }
+                    .await;
+                    match result {
+                        Ok(_) => summary.downloaded += 1,
+                        Err(e) => summary.errors.push(format!("世界观库《{}》下载：{e}", wm.name)),
+                    }
+                } else {
+                    summary.skipped += 1;
+                }
+                emit_progress(
+                    app,
+                    "done",
+                    current,
+                    total,
+                    &format!("世界观库《{}》已是最新", wm.name),
+                );
+                continue;
+            }
+        }
+
+        // 本地更新 / 远端不存在 / 冲突处理后上传本地版本
+        let upload_result = async {
+            let wroot = crate::storage::world_root(dir, &wm.id)?;
+            let pkg = build_world_package(&wroot)?;
+            let json = serde_json::to_string_pretty(&pkg)
+                .map_err(|e| format!("序列化世界观包失败：{e}"))?;
+            put_bytes(
+                &client,
+                &cfg,
+                &format!("{root}/worlds/{}.json", wm.id),
+                json.into_bytes(),
+                "上传世界观库",
+            )
+            .await
+        }
+        .await;
+        match upload_result {
+            Ok(()) => {
+                summary.uploaded += 1;
+                manifest.worlds.insert(
+                    wm.id.clone(),
+                    RemoteWorld {
+                        id: wm.id.clone(),
+                        name: wm.name.clone(),
+                        updated_at: wm.updated_at.clone(),
+                        file_name: format!("worlds/{}.json", wm.id),
+                    },
+                );
+                emit_progress(
+                    app,
+                    "upload",
+                    current,
+                    total,
+                    &format!("世界观库《{}》已上传", wm.name),
+                );
+            }
+            Err(e) => summary.errors.push(format!("世界观库《{}》上传：{e}", wm.name)),
+        }
+    }
+
+    // 远端有、本地没有的世界观库 → 下载（仅完整同步）
+    for rw in remote_only_worlds.iter().filter(|_| download).cloned() {
+        current += 1;
+        let result = async {
+            let pkg = download_world_package(&client, &cfg, &root, &rw.id).await?;
+            import_world_package_with_id(dir, &pkg, &rw.id, None)
+        }
+        .await;
+        match result {
+            Ok(_) => {
+                summary.downloaded += 1;
+                emit_progress(
+                    app,
+                    "download",
+                    current,
+                    total,
+                    &format!("世界观库《{}》已下载", rw.name),
+                );
+            }
+            Err(e) => summary.errors.push(format!("世界观库《{}》下载：{e}", rw.name)),
         }
     }
 

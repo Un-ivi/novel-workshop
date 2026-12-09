@@ -1378,6 +1378,7 @@ mod tests {
             price_input: 0.0,
             price_output: 0.0,
             max_output_tokens: None,
+            provider_profiles: Default::default(),
         }
     }
 
@@ -1403,6 +1404,7 @@ mod tests {
             price_input: 0.0,
             price_output: 0.0,
             max_output_tokens: None,
+            provider_profiles: Default::default(),
         }));
         let ed = cfg.resolve_editor();
         assert_eq!(ed.api_key, "sk-main", "空 apiKey 应回填主模型 key");
@@ -1423,6 +1425,7 @@ mod tests {
             price_input: 0.0,
             price_output: 0.0,
             max_output_tokens: None,
+            provider_profiles: Default::default(),
         }));
         let ed = cfg.resolve_editor();
         assert_eq!(ed.api_key, "sk-editor");

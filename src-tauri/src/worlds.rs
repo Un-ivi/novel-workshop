@@ -52,7 +52,7 @@ fn entry_path(root: &PathBuf, entry_id: &str) -> Result<PathBuf, String> {
 
 /* ---------- 读写 ---------- */
 
-fn load_world_meta(root: &PathBuf) -> Result<WorldMeta, String> {
+pub(crate) fn load_world_meta(root: &PathBuf) -> Result<WorldMeta, String> {
     let raw = fs::read_to_string(world_meta_path(root))
         .map_err(|_| "世界观库不存在".to_string())?;
     serde_json::from_str(&raw).map_err(|e| format!("world.json 解析失败：{e}"))
@@ -97,10 +97,11 @@ fn emit_updated(app: &AppHandle, world_id: &str) {
 pub const WORLD_PKG_FORMAT: &str = "nw-world";
 pub const WORLD_PKG_VERSION: u32 = 1;
 
-/// 导出的世界观包：不含库 id / 条目 id（导入时重新生成，避免冲突）
+/// 导出的世界观包：库 id 不写入（导入时重新生成）；
+/// 条目 id 随包携带（v4.4.5 起），同步按原 id 覆盖时用于保留书侧 excluded 引用。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct WorldPackageMeta {
+pub(crate) struct WorldPackageMeta {
     pub name: String,
     pub created_at: String,
     pub updated_at: String,
@@ -108,7 +109,7 @@ struct WorldPackageMeta {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct WorldPackageEntry {
+pub(crate) struct WorldPackageEntry {
     #[serde(rename = "type")]
     pub kind: String,
     pub title: String,
@@ -116,11 +117,13 @@ struct WorldPackageEntry {
     pub fields: Vec<CardField>,
     pub notes: Option<String>,
     pub updated_at: String,
+    /// 条目 id（旧导出文件无此字段时为空，导入/同步会补生成）
+    pub id: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-struct WorldPackage {
+pub(crate) struct WorldPackage {
     pub format: String,
     pub version: u32,
     pub meta: WorldPackageMeta,
@@ -128,7 +131,7 @@ struct WorldPackage {
 }
 
 /// 读取一个库并构造导出包（纯 IO，可单测）
-fn build_world_package(root: &PathBuf) -> Result<WorldPackage, String> {
+pub(crate) fn build_world_package(root: &PathBuf) -> Result<WorldPackage, String> {
     let meta = load_world_meta(root)?;
     let entries = load_entries(root)
         .into_iter()
@@ -139,6 +142,7 @@ fn build_world_package(root: &PathBuf) -> Result<WorldPackage, String> {
             fields: e.fields,
             notes: e.notes,
             updated_at: e.updated_at,
+            id: e.id,
         })
         .collect();
     Ok(WorldPackage {
@@ -195,7 +199,84 @@ fn import_world_package(data_dir: &PathBuf, pkg: &WorldPackage) -> Result<WorldM
     Ok(meta)
 }
 
-/// 导出世界观库为 JSON 文件（前端先弹保存对话框拿路径）
+/// v4.4.5 同步专用：按**指定库 id** 覆盖写入（保留条目 id 与远端 updatedAt）。
+/// 与 `import_world_package` 的区别：库 id 固定（书侧 sharedRefs 挂载关系不变）、
+/// 条目 id 尽量保留（书侧 excluded 按条目 id 排除，重新生成会让排除失效）、
+/// 直接写 world.json 而不走 save_world_meta（避免把 updatedAt 改成当前时间导致重复上传）。
+pub(crate) fn import_world_package_with_id(
+    data_dir: &std::path::Path,
+    pkg: &WorldPackage,
+    target_id: &str,
+    name_override: Option<&str>,
+) -> Result<WorldMeta, String> {
+    if pkg.format != WORLD_PKG_FORMAT {
+        return Err(format!("不是小说工坊世界观文件（format={}）", pkg.format));
+    }
+    if pkg.version > WORLD_PKG_VERSION {
+        return Err(format!("世界观文件版本过新（v{}），请升级应用", pkg.version));
+    }
+    if target_id.len() <= 2
+        || !target_id.starts_with("w_")
+        || target_id.contains('/')
+        || target_id.contains('\\')
+        || target_id.contains("..")
+        || target_id.contains('.')
+    {
+        return Err(format!("非法的世界观库标识：{target_id}"));
+    }
+    let root = worlds_root(data_dir).join(target_id);
+    // 覆盖重建：远端已删除的条目不应残留在本地
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(entries_dir(&root)).map_err(|e| format!("创建库目录失败：{e}"))?;
+    let now = now_iso();
+    let mut imported = 0u32;
+    for e in &pkg.entries {
+        let title = e.title.trim();
+        if title.is_empty() || !is_valid_world_entry_type(&e.kind) {
+            continue;
+        }
+        // 保留条目 id；缺失或非法时才新生成
+        let entry_id = if e.id.starts_with("we_")
+            && e.id.len() > 3
+            && !e.id.contains('.')
+            && !e.id.contains('/')
+            && !e.id.contains('\\')
+        {
+            e.id.clone()
+        } else {
+            format!("we_{}", uuid::Uuid::new_v4().simple())
+        };
+        let entry = WorldEntry {
+            id: entry_id,
+            kind: e.kind.clone(),
+            title: title.to_string(),
+            aliases: e.aliases.clone(),
+            fields: e.fields.clone(),
+            notes: e.notes.clone(),
+            updated_at: if e.updated_at.is_empty() { now.clone() } else { e.updated_at.clone() },
+        };
+        save_entry(&root, &entry)?;
+        imported += 1;
+    }
+    let name = name_override
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            let n = pkg.meta.name.trim();
+            if n.is_empty() { None } else { Some(n.to_string()) }
+        })
+        .unwrap_or_else(|| "同步的世界观".to_string());
+    let meta = WorldMeta {
+        id: target_id.to_string(),
+        name,
+        created_at: if pkg.meta.created_at.is_empty() { now.clone() } else { pkg.meta.created_at.clone() },
+        updated_at: if pkg.meta.updated_at.is_empty() { now } else { pkg.meta.updated_at.clone() },
+        entry_count: imported,
+    };
+    let json = serde_json::to_string_pretty(&meta).map_err(|e| format!("序列化失败：{e}"))?;
+    atomic_write(&world_meta_path(&root), &json)?;
+    Ok(meta)
+}
 #[tauri::command]
 pub fn world_export(state: State<'_, AppState>, world_id: String, path: String) -> Result<(), String> {
     let dir = state.data_dir();
@@ -762,6 +843,49 @@ mod tests {
         let mut bad = pkg.clone();
         bad.format = "other".into();
         assert!(import_world_package(&target, &bad).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn test_world_package_sync_import_keeps_id_and_entries() {
+        let dir = tmp_dir();
+        let target = tmp_dir();
+        let wid = "w_sync1";
+        let root = world_root(&dir, wid).unwrap();
+        fs::create_dir_all(root.join("entries")).unwrap();
+        let meta = WorldMeta {
+            id: wid.into(),
+            name: "同步世界观".into(),
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-02T03:04:05Z".into(),
+            entry_count: 2,
+        };
+        fs::write(world_meta_path(&root), serde_json::to_string_pretty(&meta).unwrap()).unwrap();
+        save_entry(&root, &qa_entry("we_s1", "临安城", &["安城"])).unwrap();
+        save_entry(&root, &qa_entry("we_s2", "青云宗", &[])).unwrap();
+        let pkg = build_world_package(&root).unwrap();
+        assert!(pkg.entries.iter().all(|e| e.id.starts_with("we_s")), "导出包应携带条目 id");
+
+        // 按原 id 写入另一个数据目录：库 id / 条目 id / 更新时间都要保留
+        let written = import_world_package_with_id(&target, &pkg, wid, None).unwrap();
+        assert_eq!(written.id, wid, "同步必须保留库 id（书侧 sharedRefs 挂载关系不变）");
+        assert_eq!(
+            written.updated_at, "2026-01-02T03:04:05Z",
+            "同步必须保留远端更新时间，否则下次比较会误判为本地更新而反复上传"
+        );
+        let nroot = world_root(&target, wid).unwrap();
+        let mut ids: Vec<String> = load_entries(&nroot).into_iter().map(|e| e.id).collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            vec!["we_s1".to_string(), "we_s2".to_string()],
+            "条目 id 必须保留（书侧 excluded 按条目 id 排除）"
+        );
+
+        // 非法库 id 拒绝（防路径穿越）
+        assert!(import_world_package_with_id(&target, &pkg, "../evil", None).is_err());
 
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::remove_dir_all(&target);
