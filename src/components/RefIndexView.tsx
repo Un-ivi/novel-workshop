@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { Icon, ViewHeader } from './Common'
 import type { RefIndexMeta } from '../shared/types'
@@ -37,6 +37,8 @@ export default function RefIndexView() {
   const [question, setQuestion] = useState('')
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [chapterText, setChapterText] = useState<{ idx: number; text: string } | null>(null)
+  const [dragActive, setDragActive] = useState(false)
+  const dragCount = useRef(0)
 
   useEffect(() => {
     void loadRefIndexes()
@@ -72,6 +74,63 @@ export default function RefIndexView() {
     }
   }
 
+  // 拖入文件：识别 TXT/MD → 预览 → 自动开始建索引（拖进去就行，不用再点按钮）
+  const handleFiles = (files: FileList | null) => {
+    if (!files || files.length === 0) return
+    const file = Array.from(files).find((f) => /\.(txt|md|markdown)$/i.test(f.name))
+    if (!file) {
+      setPreview(null)
+      setFileMsg('请拖入 TXT 或 Markdown 文件')
+      return
+    }
+    // Tauri WebView 会在拖入的 File 上注入绝对路径 path
+    const filePath = (file as unknown as { path?: string }).path
+    if (!filePath) {
+      setPreview(null)
+      setFileMsg('无法获取文件路径，请改用「选择文件」按钮')
+      return
+    }
+    setPath(filePath)
+    setPreview(null)
+    setFileMsg(null)
+    void (async () => {
+      try {
+        const p = await window.api.refIndexPreview(filePath)
+        setPreview(p)
+        setFileMsg(
+          `已拖入《${p.title}》：识别到 ${p.totalChapters.toLocaleString()} 章 · 约 ${p.totalWords.toLocaleString()} 字，开始建索引…`
+        )
+        startRefIndex(filePath, p.title)
+      } catch (e) {
+        setPreview(null)
+        setFileMsg(`读取失败：${String(e)}`)
+      }
+    })()
+  }
+
+  const onDragEnter = (e: React.DragEvent) => {
+    e.preventDefault()
+    dragCount.current += 1
+    setDragActive(true)
+  }
+  const onDragOver = (e: React.DragEvent) => {
+    e.preventDefault() // 必须阻止默认，浏览器才会触发 drop
+  }
+  const onDragLeave = (e: React.DragEvent) => {
+    e.preventDefault()
+    dragCount.current -= 1
+    if (dragCount.current <= 0) {
+      dragCount.current = 0
+      setDragActive(false)
+    }
+  }
+  const onDrop = (e: React.DragEvent) => {
+    e.preventDefault()
+    dragCount.current = 0
+    setDragActive(false)
+    handleFiles(e.dataTransfer.files)
+  }
+
   const start = () => {
     if (!path) return
     if (!startRefIndex(path, preview?.title)) return
@@ -94,7 +153,23 @@ export default function RefIndexView() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-6 md:px-10 md:py-8">
+    <div
+      className="relative mx-auto max-w-4xl px-4 py-6 md:px-10 md:py-8"
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      {/* 拖入遮罩：在本页任意位置拖入文件都会高亮 */}
+      {dragActive && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm">
+          <div className="rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--panel)] px-12 py-10 text-center shadow-2xl">
+            <div className="mb-2 text-3xl">📥</div>
+            <p className="text-sm font-bold text-[var(--accent)]">松开以导入整本网文</p>
+            <p className="mt-1 text-[11px] text-[var(--dim)]">支持 TXT / Markdown，会自动识别章节并建索引</p>
+          </div>
+        </div>
+      )}
       <ViewHeader
         title="长书拆解"
         desc="导入整本网文（四五十万字到五百万字），逐章建索引而不整本朗读；之后按需检索、回读原文片段来回答人设 / 剧情 / 结构 / 设定问题"
@@ -131,8 +206,8 @@ export default function RefIndexView() {
         </div>
         {fileMsg && <p className="mt-2 text-[11px] text-[var(--accent)]">{fileMsg}</p>}
         <p className="mt-2 text-[11px] leading-relaxed text-[var(--dim)] opacity-80">
-          逐章用模型提炼摘要 / 人物 / 地点 / 事件 / 标签，索引存本地；也支持已建索引的中断续跑。
-          百万字大约会调用上千次模型，请预留时间与额度。
+          把 TXT / Markdown 文件<span className="text-[var(--accent)]">直接拖到本页任意位置</span>
+          ，或点左边按钮选择；会自动识别章节并建索引，支持中断后续跑。百万字大约调用上千次模型，请预留时间与额度。
         </p>
 
         {refIndexRunning && (
@@ -170,7 +245,7 @@ export default function RefIndexView() {
         </h3>
         {refIndexes.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-10 text-center text-sm text-[var(--dim)]">
-            还没有长书索引——先导入一本完整的网文试试
+            还没有长书索引——把整本网文 TXT / MD 拖到本页，或点上方「选择文件」导入
           </div>
         ) : (
           <div className="space-y-3">
