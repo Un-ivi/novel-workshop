@@ -1260,6 +1260,8 @@ pub fn list_stylecards_core(data_dir: &Path, book_id: &str) -> Result<Vec<crate:
 
 /// 保存风格卡：id 为空则由 Rust 生成 `sc_` 前缀 id；id 已存在则覆盖更新。
 /// 遵守 v2.3 约定：磁盘写入瞬间持 WRITE_LOCK。
+/// v4.5：书内旧卡写入仅用于迁移兼容与单测（新卡一律进全局文风库）
+#[allow(dead_code)]
 pub fn save_stylecard_core(
     data_dir: &Path,
     book_id: &str,
@@ -1281,6 +1283,8 @@ pub fn save_stylecard_core(
 }
 
 /// 删除风格卡；不存在时返回 Ok（幂等）
+/// v4.5：书内旧卡删除仅用于迁移兼容与单测
+#[allow(dead_code)]
 pub fn delete_stylecard_core(data_dir: &Path, book_id: &str, card_id: &str) -> Result<(), String> {
     valid_book_id(book_id)?;
     if !is_valid_stylecard_id(card_id) {
@@ -1294,23 +1298,195 @@ pub fn delete_stylecard_core(data_dir: &Path, book_id: &str, card_id: &str) -> R
     Ok(())
 }
 
-#[tauri::command]
-pub fn list_stylecards(state: State<'_, AppState>, book_id: String) -> Result<Vec<crate::types::StyleCard>, String> {
-    list_stylecards_core(&state.data_dir(), &book_id)
+/* ---------- v4.5 全局文风库（data/style-library/<id>.json） ---------- */
+
+/// 全局文风库根目录：顶层 data/style-library/（独立于 books_dir，未开书也能管理/拆书）
+pub fn style_library_dir(data_dir: &Path) -> PathBuf {
+    let dir = data_dir.join("style-library");
+    let _ = fs::create_dir_all(&dir);
+    dir
+}
+
+fn style_library_path(data_dir: &Path, card_id: &str) -> PathBuf {
+    style_library_dir(data_dir).join(format!("{card_id}.json"))
+}
+
+/// 按 id 读取全局文风库中的风格卡（不存在 / 解析失败返回 None）
+pub fn load_style_library_core(data_dir: &Path, card_id: &str) -> Option<crate::types::StyleCard> {
+    if !is_valid_stylecard_id(card_id) {
+        return None;
+    }
+    let path = style_library_path(data_dir, card_id);
+    if !path.exists() {
+        return None;
+    }
+    fs::read_to_string(path).ok().and_then(|raw| serde_json::from_str(&raw).ok())
+}
+
+/// 读取全局文风库全部风格卡（按创建时间倒序；损坏的单个文件跳过不报错）
+pub fn list_style_library_core(data_dir: &Path) -> Result<Vec<crate::types::StyleCard>, String> {
+    let dir = style_library_dir(data_dir);
+    let mut cards = Vec::new();
+    if let Ok(entries) = fs::read_dir(&dir) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.ends_with(".json") {
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(entry.path()) {
+                if let Ok(mut card) = serde_json::from_str::<crate::types::StyleCard>(&raw) {
+                    // v4.5：旧卡无 updatedAt → 用 createdAt 兜底（只读归一，不改盘）
+                    if card.updated_at.trim().is_empty() && !card.created_at.trim().is_empty() {
+                        card.updated_at = card.created_at.clone();
+                    }
+                    cards.push(card);
+                }
+            }
+        }
+    }
+    cards.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    Ok(cards)
+}
+
+/// 保存风格卡到全局文风库：id 为空则由 Rust 生成 `sc_` 前缀 id；id 已存在则覆盖更新。
+/// 每次保存刷新 `updatedAt`（供 WebDAV 同步判定变更）。
+pub fn save_style_library_core(
+    data_dir: &Path,
+    mut card: crate::types::StyleCard,
+) -> Result<crate::types::StyleCard, String> {
+    if card.id.is_empty() {
+        card.id = new_stylecard_id();
+    } else if !is_valid_stylecard_id(&card.id) {
+        return Err(format!("非法的风格卡标识：{}", card.id));
+    }
+    if card.name.trim().is_empty() {
+        return Err("风格卡名称不能为空".into());
+    }
+    card.updated_at = Utc::now().to_rfc3339();
+    write_style_library_card(data_dir, &card)?;
+    Ok(card)
+}
+
+/// v4.5：按原样写入全局文风库（同步导入/迁移用，不刷新 `updatedAt`）
+pub fn write_style_library_card(
+    data_dir: &Path,
+    card: &crate::types::StyleCard,
+) -> Result<(), String> {
+    if !is_valid_stylecard_id(&card.id) {
+        return Err(format!("非法的风格卡标识：{}", card.id));
+    }
+    if card.name.trim().is_empty() {
+        return Err("风格卡名称不能为空".into());
+    }
+    let json = serde_json::to_string_pretty(card).map_err(|e| format!("序列化失败：{e}"))?;
+    let _guard = write_lock();
+    atomic_write(&style_library_path(data_dir, &card.id), &json)
+}
+
+/// 从全局文风库删除风格卡；不存在时返回 Ok（幂等）。
+/// v4.5：同时清理书内同 id 旧副本，避免删除后 `load_stylecard_any` 回退读取把卡“复活”。
+pub fn delete_style_library_core(data_dir: &Path, card_id: &str) -> Result<(), String> {
+    if !is_valid_stylecard_id(card_id) {
+        return Err(format!("非法的风格卡标识：{card_id}"));
+    }
+    let _guard = write_lock();
+    let path = style_library_path(data_dir, card_id);
+    if path.exists() {
+        fs::remove_file(&path).map_err(|e| format!("删除风格卡失败：{e}"))?;
+    }
+    if let Ok(entries) = fs::read_dir(books_dir(data_dir)) {
+        for entry in entries.filter_map(|e| e.ok()) {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !entry.path().is_dir() || is_skippable_book_dir(&name) {
+                continue;
+            }
+            let copy = entry.path().join("stylecards").join(format!("{card_id}.json"));
+            if copy.exists() {
+                let _ = fs::remove_file(copy);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// v4.5：统一读取风格卡——先全局文风库，后书内旧目录（兼容未迁移的旧书/归档带入的卡）
+pub fn load_stylecard_any(data_dir: &Path, book_id: &str, card_id: &str) -> Option<crate::types::StyleCard> {
+    load_style_library_core(data_dir, card_id).or_else(|| {
+        if valid_book_id(book_id).is_ok() {
+            load_stylecard_core(data_dir, book_id, card_id)
+        } else {
+            None
+        }
+    })
+}
+
+/// v4.5：把书内旧风格卡汇入全局文风库（幂等：同 id 已存在则跳过；源文件保留作后备）。
+/// 返回本次新复制的数量。
+pub fn migrate_stylecards_to_library(data_dir: &Path) -> usize {
+    let root = books_dir(data_dir);
+    let entries = match fs::read_dir(&root) {
+        Ok(rd) => rd,
+        Err(_) => return 0,
+    };
+    let mut copied = 0usize;
+    let _guard = write_lock();
+    for entry in entries.filter_map(|e| e.ok()) {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !entry.path().is_dir() || is_skippable_book_dir(&name) {
+            continue;
+        }
+        let sc_dir = entry.path().join("stylecards");
+        let Ok(files) = fs::read_dir(&sc_dir) else { continue };
+        for f in files.filter_map(|e| e.ok()) {
+            let p = f.path();
+            if p.extension().map(|x| x != "json").unwrap_or(true) {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&p) else { continue };
+            let Ok(mut card) = serde_json::from_str::<crate::types::StyleCard>(&raw) else { continue };
+            if !is_valid_stylecard_id(&card.id) {
+                continue;
+            }
+            let dst = style_library_path(data_dir, &card.id);
+            if dst.exists() {
+                continue;
+            }
+            // v4.5：旧卡补 updatedAt（取 createdAt），保证首次同步能正确入库
+            if card.updated_at.trim().is_empty() {
+                card.updated_at = if card.created_at.trim().is_empty() {
+                    Utc::now().to_rfc3339()
+                } else {
+                    card.created_at.clone()
+                };
+            }
+            let Ok(json) = serde_json::to_string_pretty(&card) else { continue };
+            if atomic_write(&dst, &json).is_ok() {
+                copied += 1;
+            }
+        }
+    }
+    copied
 }
 
 #[tauri::command]
-pub fn save_stylecard(
+pub fn style_library_list(state: State<'_, AppState>) -> Result<Vec<crate::types::StyleCard>, String> {
+    let dir = state.data_dir();
+    // 每次打开文风库顺带汇入书内旧卡（幂等），升级后无需重启即可看到历史风格卡
+    migrate_stylecards_to_library(&dir);
+    list_style_library_core(&dir)
+}
+
+#[tauri::command]
+pub fn style_library_save(
     state: State<'_, AppState>,
-    book_id: String,
     card: crate::types::StyleCard,
 ) -> Result<crate::types::StyleCard, String> {
-    save_stylecard_core(&state.data_dir(), &book_id, card)
+    save_style_library_core(&state.data_dir(), card)
 }
 
 #[tauri::command]
-pub fn delete_stylecard(state: State<'_, AppState>, book_id: String, card_id: String) -> Result<(), String> {
-    delete_stylecard_core(&state.data_dir(), &book_id, &card_id)
+pub fn style_library_delete(state: State<'_, AppState>, card_id: String) -> Result<(), String> {
+    delete_style_library_core(&state.data_dir(), &card_id)
 }
 
 /* ---------- v2.5 改稿计划（revisions/<planId>.json） ---------- */
@@ -3385,12 +3561,15 @@ mod tests {
             id: String::new(),
             name: name.into(),
             created_at: Utc::now().to_rfc3339(),
+            updated_at: Utc::now().to_rfc3339(),
+            kind: "style".into(),
             source: crate::types::StyleCardSource { chars: 8000, batches: 1 },
             structure: "结构".into(),
             hooks: "钩子".into(),
             characters: "人物".into(),
             prose: "文笔".into(),
             samples: vec!["样章".into()],
+            ..Default::default()
         }
     }
 
@@ -3455,6 +3634,74 @@ mod tests {
         blank.id = format!("sc_{}", Uuid::new_v4().simple());
         let err = save_stylecard_core(tmp.path(), book, blank).unwrap_err();
         assert!(err.contains("名称不能为空"), "实际：{err}");
+    }
+
+    /* ---------- v4.5 全局文风库 ---------- */
+
+    #[test]
+    fn test_style_library_crud_and_load_any_prefers_global() {
+        let tmp = TempDir::new("style-lib");
+        let dir = tmp.path();
+
+        // 新建：id 由 Rust 生成、sc_ 前缀
+        let saved = save_style_library_core(dir, sample_card("全局卡")).unwrap();
+        assert!(saved.id.starts_with("sc_"));
+        assert_eq!(list_style_library_core(dir).unwrap().len(), 1);
+
+        // 更新：同 id 覆盖
+        let mut updated = saved.clone();
+        updated.name = "改名卡".into();
+        save_style_library_core(dir, updated).unwrap();
+        let list = list_style_library_core(dir).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].name, "改名卡");
+
+        // 统一读取：全局优先
+        assert_eq!(load_stylecard_any(dir, "", &saved.id).unwrap().name, "改名卡");
+        assert!(load_stylecard_any(dir, "no-book", &saved.id).is_some(), "无书也应能读到全局卡");
+
+        // 同名同 id 同时存在书内与全局 → 全局优先
+        let mut book_card = sample_card("书内卡");
+        book_card.id = saved.id.clone();
+        save_stylecard_core(dir, "b1", book_card).unwrap();
+        assert_eq!(load_stylecard_any(dir, "b1", &saved.id).unwrap().name, "改名卡");
+
+        // 删除幂等；非法 id 拒绝（书内同 id 副本一并清理，不能回退复活）
+        assert!(delete_style_library_core(dir, &saved.id).is_ok());
+        assert!(delete_style_library_core(dir, &saved.id).is_ok());
+        assert!(load_stylecard_any(dir, "b1", &saved.id).is_none(), "删除后书内旧副本不得回退复活");
+        assert!(list_style_library_core(dir).unwrap().is_empty());
+        assert!(delete_style_library_core(dir, "../evil").is_err());
+        assert!(save_style_library_core(dir, sample_card("  ")).is_err());
+    }
+
+    #[test]
+    fn test_migrate_stylecards_to_library_is_idempotent() {
+        let tmp = TempDir::new("style-migrate");
+        let dir = tmp.path();
+        // 两本书各一张旧卡 + 一本隐藏目录（应跳过）
+        let mut c1 = sample_card("甲卡");
+        c1.id = format!("sc_{}", Uuid::new_v4().simple());
+        let mut c2 = sample_card("乙卡");
+        c2.id = format!("sc_{}", Uuid::new_v4().simple());
+        save_stylecard_core(dir, "book-a", c1.clone()).unwrap();
+        save_stylecard_core(dir, "book-b", c2.clone()).unwrap();
+        // 隐藏目录（valid_book_id 拒绝，手工落盘模拟崩溃残留）应跳过
+        let mut hidden = sample_card("隐藏卡");
+        hidden.id = format!("sc_{}", Uuid::new_v4().simple());
+        let hidden_dir = books_dir(dir).join(".hidden").join("stylecards");
+        fs::create_dir_all(&hidden_dir).unwrap();
+        fs::write(hidden_dir.join(format!("{}.json", hidden.id)), serde_json::to_string(&hidden).unwrap()).unwrap();
+
+        assert_eq!(migrate_stylecards_to_library(dir), 2);
+        let ids: Vec<String> = list_style_library_core(dir).unwrap().into_iter().map(|c| c.id).collect();
+        assert!(ids.contains(&c1.id) && ids.contains(&c2.id));
+        assert!(!ids.contains(&hidden.id), "隐藏目录不迁移");
+        // 源文件仍在（保留作后备）
+        assert!(stylecard_path(dir, "book-a", &c1.id).exists());
+        // 幂等：再次迁移不新增
+        assert_eq!(migrate_stylecards_to_library(dir), 0);
+        assert_eq!(list_style_library_core(dir).unwrap().len(), 2);
     }
 
     /* ---------- v2.5 改稿计划 CRUD ---------- */

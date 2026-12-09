@@ -1897,7 +1897,7 @@ pub async fn blueprint_preview_chapter(
         injection = format!("{injection}\n\n{asset}");
     }
     if let Some(r) = &draft.style_card_ref {
-        if let Some(card) = storage::load_stylecard_core(&ctx.data_dir, &r.book_id, &r.card_id) {
+        if let Some(card) = storage::load_stylecard_any(&ctx.data_dir, &r.book_id, &r.card_id) {
             let block = prompt::stylecard_inject_block(&card);
             if !block.trim().is_empty() {
                 injection = format!("{injection}\n\n{block}");
@@ -2298,12 +2298,23 @@ pub fn style_list_all_core(data_dir: &Path) -> Result<Vec<StyleCardListItem>, St
         }
     }
     books.sort_by(|a, b| b.0.cmp(&a.0));
-    Ok(books.into_iter().flat_map(|(_, items)| items).collect())
+    let mut items: Vec<StyleCardListItem> = books.into_iter().flat_map(|(_, items)| items).collect();
+    // v4.5：书内旧卡之后追加全局文风库中尚未出现的卡（同 id 去重，迁移后不重复展示）
+    let mut existing: std::collections::HashSet<String> = items.iter().map(|i| i.card.id.clone()).collect();
+    for card in storage::list_style_library_core(data_dir)? {
+        if existing.insert(card.id.clone()) {
+            items.push(StyleCardListItem { book_id: String::new(), book_title: "参考书库".into(), card });
+        }
+    }
+    Ok(items)
 }
 
 #[tauri::command]
 pub fn style_list_all(state: State<'_, AppState>) -> Result<Vec<StyleCardListItem>, String> {
-    style_list_all_core(&state.data_dir())
+    let dir = state.data_dir();
+    // 顺带汇入书内旧卡（幂等），归档导入等升级后接入的旧卡也能出现在资产选区
+    storage::migrate_stylecards_to_library(&dir);
+    style_list_all_core(&dir)
 }
 
 /* ---------- v2.9：资产摘要（拼入蓝图各 prompt 的 user 消息；缺失静默跳过） ---------- */
@@ -2314,7 +2325,7 @@ pub fn asset_brief(data_dir: &Path, draft: &InspirationDraft) -> String {
     let mut parts: Vec<String> = Vec::new();
 
     if let Some(r) = &draft.style_card_ref {
-        if let Some(card) = storage::load_stylecard_core(data_dir, &r.book_id, &r.card_id) {
+        if let Some(card) = storage::load_stylecard_any(data_dir, &r.book_id, &r.card_id) {
             parts.push(format!(
                 "【既定文风】本书沿用既有的文风模板《{}》。情节结构规律：{}；文笔风格特征：{}。生成内容请与该文风保持一致。",
                 card.name,
@@ -2387,7 +2398,7 @@ pub fn attach_shared_refs(story: &mut Story, world_ids: &[String], data_dir: &Pa
 /// v2.9：把所选风格卡深拷贝进暂存书目录（新 id，随书归档自洽），返回新卡 id。
 /// 源卡已被删除 → 返回 None（静默跳过，不阻塞成书）
 pub fn copy_stylecard_into(data_dir: &Path, tmp_dir: &Path, src: &StyleCardRef) -> Result<Option<String>, String> {
-    let Some(mut card) = storage::load_stylecard_core(data_dir, &src.book_id, &src.card_id) else {
+    let Some(mut card) = storage::load_stylecard_any(data_dir, &src.book_id, &src.card_id) else {
         return Ok(None);
     };
     let new_id = storage::new_stylecard_id();

@@ -22,6 +22,7 @@ mod memory;
 mod perf;
 mod pipeline;
 mod prompt;
+mod reference_index;
 mod revision;
 mod saf;
 mod state;
@@ -100,6 +101,8 @@ fn init_release_data_dir(app: &tauri::App) -> Result<(), String> {
     if let Some(custom) = storage::read_data_dir_pointer(&dir) {
         match std::fs::create_dir_all(custom.join("novels")) {
             Ok(()) => {
+                // v4.5：启动时把书内旧风格卡汇入全局文风库（幂等）
+                storage::migrate_stylecards_to_library(&custom);
                 *app.state::<state::AppState>().data_dir.lock().unwrap() = custom;
                 return Ok(());
             }
@@ -115,6 +118,8 @@ fn init_release_data_dir(app: &tauri::App) -> Result<(), String> {
     let _migrated = state::migrate_legacy_data(&dir, &legacy)?;
     // 最终确保目录结构就绪（novels/、chapters/、backups/ 由后续命令按需创建）
     std::fs::create_dir_all(dir.join("novels")).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    // v4.5：启动时把书内旧风格卡汇入全局文风库（幂等）
+    storage::migrate_stylecards_to_library(&dir);
     *app.state::<state::AppState>().data_dir.lock().unwrap() = dir;
     Ok(())
 }
@@ -148,9 +153,9 @@ macro_rules! app_handlers {
             storage::export_epub_advanced,
             storage::export_outline,
             storage::get_writing_stats,
-            storage::list_stylecards,
-            storage::save_stylecard,
-            storage::delete_stylecard,
+            storage::style_library_list,
+            storage::style_library_save,
+            storage::style_library_delete,
             storage::get_data_dir,
             storage::set_data_dir,
             // LLM
@@ -200,6 +205,15 @@ macro_rules! app_handlers {
             // v2.4：拆书分析（风格卡）
             book_analysis::style_analyze,
             book_analysis::style_analyze_abort,
+            // v4.7：长书拆解（章节索引 + 按需检索问答）
+            reference_index::ref_index_preview,
+            reference_index::ref_index_list,
+            reference_index::ref_index_start,
+            reference_index::ref_index_resume,
+            reference_index::ref_index_delete,
+            reference_index::ref_index_abort,
+            reference_index::ref_index_ask,
+            reference_index::ref_index_chapter,
             // v2.5：改稿计划 CRUD（revisions/）
             storage::list_revisions,
             storage::load_revision,
@@ -303,6 +317,8 @@ fn init_mobile_data_dir(app: &tauri::App) -> Result<(), String> {
         .app_data_dir()
         .map_err(|e| format!("解析应用数据目录失败：{e}"))?;
     std::fs::create_dir_all(dir.join("novels")).map_err(|e| format!("创建数据目录失败：{e}"))?;
+    // v4.5：启动时把书内旧风格卡汇入全局文风库（幂等）
+    storage::migrate_stylecards_to_library(&dir);
     *app.state::<state::AppState>().data_dir.lock().unwrap() = dir;
     Ok(())
 }

@@ -30,6 +30,8 @@ pub struct AppState {
     pub inspiration_token: TokenSlot,
     /// 当前记忆维护任务的取消令牌（v4.4）
     pub memory_token: TokenSlot,
+    /// 当前长书索引任务的取消令牌（v4.7）
+    pub refindex_token: TokenSlot,
 }
 
 impl AppState {
@@ -60,6 +62,7 @@ impl AppState {
             cover_token: Mutex::new(None),
             inspiration_token: Mutex::new(None),
             memory_token: Mutex::new(None),
+            refindex_token: Mutex::new(None),
         }
     }
 

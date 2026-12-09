@@ -307,7 +307,7 @@ pub async fn run_inner(
     let style_block = story
         .style_card_id
         .as_deref()
-        .and_then(|cid| storage::load_stylecard_core(&dir, book_id, cid))
+        .and_then(|cid| storage::load_stylecard_any(&dir, book_id, cid))
         .map(|card| prompt::stylecard_inject_block(&card))
         .unwrap_or_default();
 

@@ -213,7 +213,7 @@ async fn run_inner(
         };
         // v2.4：挂载风格卡 → Draft 注入块（结构/文笔/样章）+ 钩子阶段注入文案
         let (style_block, style_hooks) = match story.style_card_id.as_deref() {
-            Some(cid) => match crate::storage::load_stylecard_core(&dir, book_id, cid) {
+            Some(cid) => match crate::storage::load_stylecard_any(&dir, book_id, cid) {
                 Some(card) => (
                     crate::prompt::stylecard_inject_block(&card),
                     card.hooks,

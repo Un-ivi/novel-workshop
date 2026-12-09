@@ -41,6 +41,12 @@ import type {
   ManuscriptPreview,
   PerfResult,
   PipelineStageEvent,
+  RefAskResult,
+  RefIndexDoneEvent,
+  RefIndexErrorEvent,
+  RefIndexMeta,
+  RefIndexPreview,
+  RefIndexProgressEvent,
   RevisionDoneEvent,
   RevisionErrorEvent,
   RevisionPlan,
@@ -444,16 +450,32 @@ const api: Api = {
     invoke<string>('analysis_read_txt', { path: await importablePath(path) }),
 
   /* ----- v2.4：拆书风格卡 / 每日写作目标 ----- */
-  listStylecards: (bookId) => invoke<StyleCard[]>('list_stylecards', { bookId }),
-  saveStylecard: (bookId, card) => invoke<StyleCard>('save_stylecard', { bookId, card }),
-  deleteStylecard: (bookId, cardId) => invoke<void>('delete_stylecard', { bookId, cardId }),
-  styleAnalyze: (bookId, text) => invoke<void>('style_analyze', { bookId, text }),
+  styleLibraryList: () => invoke<StyleCard[]>('style_library_list'),
+  styleLibrarySave: (card) => invoke<StyleCard>('style_library_save', { card }),
+  styleLibraryDelete: (cardId) => invoke<void>('style_library_delete', { cardId }),
+  styleAnalyze: (bookId, text, mode) => invoke<void>('style_analyze', { bookId, text, mode }),
   styleAnalyzeAbort: () => {
     void invoke('style_analyze_abort')
   },
   onStylecardProgress: (listener) => on<StylecardProgressEvent>('stylecard://progress', listener),
   onStylecardDone: (listener) => on<StylecardDoneEvent>('stylecard://done', listener),
   onStylecardError: (listener) => on<StylecardErrorEvent>('stylecard://error', listener),
+
+  /* ----- v4.7：长书拆解 ----- */
+  refIndexPreview: (path) => invoke<RefIndexPreview>('ref_index_preview', { path }),
+  refIndexStart: (path, title) =>
+    invoke<RefIndexMeta>('ref_index_start', { path, title: title ?? null }),
+  refIndexResume: (id) => invoke<RefIndexMeta>('ref_index_resume', { id }),
+  refIndexList: () => invoke<RefIndexMeta[]>('ref_index_list'),
+  refIndexDelete: (id) => invoke<void>('ref_index_delete', { id }),
+  refIndexAbort: () => {
+    void invoke('ref_index_abort')
+  },
+  refIndexAsk: (id, question) => invoke<RefAskResult>('ref_index_ask', { id, question }),
+  refIndexChapter: (id, idx) => invoke<string>('ref_index_chapter', { id, idx }),
+  onRefIndexProgress: (listener) => on<RefIndexProgressEvent>('refindex://progress', listener),
+  onRefIndexDone: (listener) => on<RefIndexDoneEvent>('refindex://done', listener),
+  onRefIndexError: (listener) => on<RefIndexErrorEvent>('refindex://error', listener),
   getDailyGoal: () => invoke<number>('get_daily_goal'),
   setDailyGoal: (goal) => invoke<void>('set_daily_goal', { goal: Math.max(0, Math.round(goal)) }),
 

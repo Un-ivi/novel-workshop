@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { Icon, ViewHeader } from './Common'
-import type { StyleCard } from '../shared/types'
+import type { StyleAnalyzeMode, StyleCard } from '../shared/types'
 
 /**
- * v2.4 拆书分析（风格卡）：
- * 导入/粘贴参考文本 → Rust 侧按段落边界切 ≤8000 字符批次 map-reduce 分析
- * → 产出风格卡（结构/钩子/人物/文笔/样章）→ 卡片列表（挂载/重命名/删除）。
- * 挂载后写作流水线的 Draft 阶段与钩子阶段自动注入风格要素。
+ * v2.4 拆书分析：导入/粘贴参考文本 → Rust 侧按段落边界切 ≤8000 字符批次 map-reduce。
+ * v4.6：支持两种模式——「仅学文风」产出风格卡；「完整拆解」额外提炼结构拆解/剧情主线/人物档案/世界观。
+ * 结果存入全局「参考书库」，每本书单选挂载一本，写作时自动注入。
  * 进度走 stylecard://progress，结果走 stylecard://done，支持中止。
  */
 
-/** 拆书输入上限提示：后端会硬截断到 20 万字（第二道保险） */
-const MAX_INPUT_CHARS = 200000
+/** 仅文风模式输入上限（后端硬截断） */
+const MAX_STYLE_INPUT_CHARS = 200000
+/** 参考书模式输入上限（后端硬截断） */
+const MAX_REFERENCE_INPUT_CHARS = 300000
+/** 超过该字数提示费用/耗时（参考书模式） */
+const COST_HINT_CHARS = 100000
 
 /** 拆书文本输入区（导入 TXT 或粘贴） */
 export default function StyleAnalyzeView() {
@@ -29,19 +32,31 @@ export default function StyleAnalyzeView() {
   const removeStylecard = useStore((s) => s.removeStylecard)
 
   const [text, setText] = useState('')
+  const [mode, setMode] = useState<StyleAnalyzeMode>('reference')
   const [fileMsg, setFileMsg] = useState<string | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
-    if (story) void loadStylecards()
+    // v4.5：全局参考书/文风库，无需先打开书
+    void loadStylecards()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [story?.id])
+  }, [])
 
+  const isReference = mode === 'reference'
+  const inputLimit = isReference ? MAX_REFERENCE_INPUT_CHARS : MAX_STYLE_INPUT_CHARS
   const chars = useMemo(() => text.length, [text])
-  const canRun = !!story && text.trim().length > 0 && !styleRunning
+  const canRun = text.trim().length > 0 && !styleRunning
   const mountedId = story?.styleCardId ?? null
+
+  /* 切换模式时把已超出新上限的文本裁掉 */
+  const switchMode = (next: StyleAnalyzeMode) => {
+    if (styleRunning || next === mode) return
+    setMode(next)
+    const limit = next === 'reference' ? MAX_REFERENCE_INPUT_CHARS : MAX_STYLE_INPUT_CHARS
+    setText((prev) => prev.slice(0, limit))
+  }
 
   /* 从 TXT 文件导入（Tauri dialog 打开 → Rust 读文件，限 2MB） */
   const importFile = async () => {
@@ -59,7 +74,7 @@ export default function StyleAnalyzeView() {
         setFileMsg('文件内容为空')
         return
       }
-      setText((prev) => (prev ? `${prev}\n${content}` : content).slice(0, MAX_INPUT_CHARS))
+      setText((prev) => (prev ? `${prev}\n${content}` : content).slice(0, inputLimit))
       setFileMsg(`已导入 ${content.length.toLocaleString()} 字：${path.split(/[\\/]/).pop() ?? path}`)
     } catch (e) {
       setFileMsg(`导入失败：${String(e)}`)
@@ -67,7 +82,7 @@ export default function StyleAnalyzeView() {
   }
 
   const start = () => {
-    if (!runStyleAnalyze(text)) return
+    if (!runStyleAnalyze(text, mode)) return
     setText('')
     setFileMsg(null)
   }
@@ -78,20 +93,11 @@ export default function StyleAnalyzeView() {
     setRenameDraft('')
   }
 
-  if (!story) {
-    return (
-      <div className="flex h-full flex-col items-center justify-center gap-5">
-        <div className="float-soft text-6xl">🪄</div>
-        <p className="text-sm text-[var(--dim)]">还没有打开的作品——风格卡按书记录，先去书架挑一本吧</p>
-      </div>
-    )
-  }
-
   return (
     <div className="mx-auto max-w-4xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader
-        title="拆书风格卡"
-        desc="把喜欢的作品喂给 AI 拆书，提炼情节结构、钩子套路、人物手法与文笔特征，写作时自动注入模仿"
+        title="参考书库"
+        desc="导入参考作品：完整拆解可同时提炼文风、结构拆解、剧情主线、人物档案与世界观；每本书单选挂载一本，写作时自动注入"
       />
 
       {/* 输入区 */}
@@ -123,27 +129,68 @@ export default function StyleAnalyzeView() {
             <span className="text-[11px] tabular-nums text-[var(--dim)]">{chars.toLocaleString()} 字</span>
           </div>
         </div>
+
+        {/* v4.6：分析模式 */}
+        <div className="mb-3 flex flex-wrap gap-2">
+          <button
+            onClick={() => switchMode('reference')}
+            disabled={styleRunning}
+            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+              isReference
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border)] text-[var(--dim)] hover:border-[var(--accent)]'
+            }`}
+          >
+            📚 完整拆解（结构·剧情·人设·世界观）
+          </button>
+          <button
+            onClick={() => switchMode('style')}
+            disabled={styleRunning}
+            className={`rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-50 ${
+              !isReference
+                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'border-[var(--border)] text-[var(--dim)] hover:border-[var(--accent)]'
+            }`}
+          >
+            🎨 仅学文风
+          </button>
+        </div>
+
         {fileMsg && <p className="mb-2 text-[11px] text-[var(--accent)]">{fileMsg}</p>}
         <textarea
           value={text}
-          onChange={(e) => setText(e.target.value.slice(0, MAX_INPUT_CHARS))}
-          placeholder="把要拆解的作品正文粘贴到这里，或点「导入 TXT」。AI 按 8000 字一批逐批提取风格要素，最后汇总为一张风格卡……"
+          onChange={(e) => setText(e.target.value.slice(0, inputLimit))}
+          placeholder={
+            isReference
+              ? '把整本参考作品正文粘贴到这里，或点「导入 TXT」。AI 按 8000 字一批拆解，汇总出文风、结构、剧情、人设与世界观……'
+              : '把要学习文风的作品正文粘贴到这里，或点「导入 TXT」。AI 逐批提取风格要素，最后汇总为一张风格卡……'
+          }
           spellCheck={false}
           disabled={styleRunning}
           className="editor-area min-h-[180px] w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 py-3 text-sm leading-relaxed outline-none transition focus:border-[var(--accent)] disabled:opacity-60"
         />
-        <p className="mt-1 text-[11px] text-[var(--dim)] opacity-70">单次最多拆解 {MAX_INPUT_CHARS.toLocaleString()} 字（超出部分自动截断）。</p>
+        <p className="mt-1 text-[11px] text-[var(--dim)] opacity-70">
+          单次最多拆解 {inputLimit.toLocaleString()} 字（超出部分自动截断）。
+          {isReference ? ' 参考书按全书分批 + 多层归并，批次多时耗时与费用较高。' : ''}
+        </p>
+        {isReference && chars > COST_HINT_CHARS && (
+          <p className="mt-1 text-[11px] text-amber-500">
+            当前约 {chars.toLocaleString()} 字，预计 {Math.ceil(chars / 8000)} 批 + 多次归并，请预留充足时间与额度。
+          </p>
+        )}
 
         {/* 操作行 */}
         <div className="mt-3 flex flex-wrap items-center gap-3">
           {styleRunning ? (
             <>
               <button disabled className="btn-grad rounded-xl px-5 py-2 text-sm font-semibold text-white opacity-70">
-                拆书中…
+                {isReference ? '拆解参考书中…' : '拆书中…'}
                 {styleProgress
                   ? styleProgress.phase === 'map'
                     ? `（提取 ${styleProgress.current}/${styleProgress.total} 批）`
-                    : '（归并风格要素）'
+                    : isReference
+                      ? '（归并结构/剧情/人设）'
+                      : '（归并风格要素）'
                   : ''}
               </button>
               <button
@@ -157,25 +204,35 @@ export default function StyleAnalyzeView() {
             <button
               onClick={start}
               disabled={!canRun}
-              title={!canRun ? '需要已打开作品且文本非空' : '逐批调用模型提取风格要素并汇总为风格卡'}
+              title={
+                !canRun
+                  ? '请先粘贴或导入要拆解的文本'
+                  : isReference
+                    ? '逐批提炼文风、结构、剧情、人设与世界观，汇总为参考书'
+                    : '逐批调用模型提取风格要素并汇总为风格卡'
+              }
               className="btn-grad rounded-xl px-5 py-2 text-sm font-semibold text-white disabled:opacity-40"
             >
-              🪄 开始拆书
+              {isReference ? '📚 开始完整拆解' : '🪄 仅学文风'}
             </button>
           )}
           {styleError && <span className="text-xs text-red-500">{styleError}</span>}
         </div>
       </section>
 
-      {/* 风格卡列表 */}
+      {/* 参考书列表 */}
       <section className="animate-rise mb-16">
         <h3 className="mb-3 flex items-center gap-2 text-sm font-bold">
-          🎨 风格卡（{stylecards.length}）
-          <span className="text-[11px] font-normal text-[var(--dim)]">同一本书同一时间只挂载一张；挂载后写作与钩子阶段自动注入</span>
+          📚 参考书库（{stylecards.length}）
+          <span className="text-[11px] font-normal text-[var(--dim)]">
+            {story
+              ? '本书同一时间只挂载一本；挂载会替换当前参考书，写作与钩子阶段自动注入'
+              : '未打开作品时只管理参考书/文风卡，打开书后可挂载'}
+          </span>
         </h3>
         {stylecards.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-10 text-center text-sm text-[var(--dim)]">
-            还没有风格卡——先拆一本书试试
+            参考书库还是空的——导入一本喜欢的作品拆解试试
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
@@ -184,6 +241,7 @@ export default function StyleAnalyzeView() {
                 key={card.id}
                 card={card}
                 mounted={card.id === mountedId}
+                canMount={!!story}
                 renaming={renamingId === card.id}
                 renameDraft={renameDraft}
                 setRenameDraft={setRenameDraft}
@@ -213,6 +271,8 @@ export default function StyleAnalyzeView() {
 interface CardItemProps {
   card: StyleCard
   mounted: boolean
+  /** 未打开书时不能挂载（只管理文风库） */
+  canMount: boolean
   renaming: boolean
   renameDraft: string
   setRenameDraft: (v: string) => void
@@ -227,6 +287,7 @@ interface CardItemProps {
 function CardItem({
   card,
   mounted,
+  canMount,
   renaming,
   renameDraft,
   setRenameDraft,
@@ -238,6 +299,9 @@ function CardItem({
   onDelete
 }: CardItemProps) {
   const [confirming, setConfirming] = useState(false)
+  const isReference =
+    card.kind === 'reference' ||
+    !!(card.plot || card.characterSheet || card.worldSetting || card.outline)
   return (
     <article
       className={`rounded-2xl border p-5 transition-colors ${
@@ -268,6 +332,11 @@ function CardItem({
         ) : (
           <h4 className="flex min-w-0 items-center gap-2 text-sm font-bold">
             <span className="truncate">{card.name}</span>
+            {isReference && (
+              <span className="shrink-0 rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] font-semibold text-[var(--dim)]">
+                参考书
+              </span>
+            )}
             {mounted && (
               <span className="shrink-0 rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--accent)]">
                 已挂载
@@ -316,6 +385,21 @@ function CardItem({
         {new Date(card.createdAt).toLocaleString('zh-CN', { hour12: false })}
       </p>
 
+      {/* 参考书详情 */}
+      {isReference && (
+        <details className="mb-3 rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 py-2">
+          <summary className="cursor-pointer text-[11px] font-bold text-[var(--accent)]">
+            参考书详情（结构 / 剧情 / 人设 / 世界观）
+          </summary>
+          <div className="mt-2 space-y-2 text-xs leading-relaxed">
+            <Field label="结构拆解" value={card.outline} />
+            <Field label="剧情主线" value={card.plot} />
+            <Field label="人物档案" value={card.characterSheet} />
+            <Field label="世界观设定" value={card.worldSetting} />
+          </div>
+        </details>
+      )}
+
       {/* 风格要素 */}
       <div className="space-y-2 text-xs leading-relaxed">
         <Field label="结构" value={card.structure} />
@@ -339,13 +423,21 @@ function CardItem({
       {/* 挂载按钮 */}
       <button
         onClick={mounted ? onUnmount : onMount}
+        disabled={!mounted && !canMount}
+        title={
+          !mounted && !canMount
+            ? '先打开一本书，才能把参考书挂载到它'
+            : !mounted
+              ? '挂载会替换当前已挂载的参考书'
+              : undefined
+        }
         className={`mt-3 w-full rounded-xl px-3 py-1.5 text-xs font-semibold transition-opacity ${
           mounted
             ? 'border border-[var(--border)] text-[var(--dim)] hover:opacity-80'
-            : 'bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-80'
+            : 'bg-[var(--accent-soft)] text-[var(--accent)] hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40'
         }`}
       >
-        {mounted ? '⏏ 卸载（不再注入）' : '📌 挂载到本书'}
+        {mounted ? '⏏ 卸载（不再注入）' : canMount ? '📌 挂载到本书' : '📌 打开书后可挂载'}
       </button>
     </article>
   )

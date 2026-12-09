@@ -1,16 +1,20 @@
 //! v2.4 拆书分析（风格卡）：把参考文本按段落边界切成 ≤8000 字符的批次，
 //! map（逐批提取风格要素，失败重试 1 次后跳过）→ reduce（≤8 批一次归并；
-//! >8 批先两层预归并）→ 汇总为 StyleCard，落盘 novels/<书>/stylecards/<id>.json。
+//! >8 批先两层预归并）→ 汇总为 StyleCard，落盘全局文风库 data/style-library/<id>.json。
+//! 拆书不要求先有书：bookId 为空时只入库，有书时同时设为该书挂载卡。
 //! 事件：stylecard://progress { taskId, current, total, phase }、
 //!       stylecard://done { taskId, cardId }、stylecard://error { taskId, error }。
-//! 支持中止（CancellationToken）；输入超过 20 万字硬截断（前端提示为第一道保险）。
+//! 支持中止（CancellationToken）；输入默认硬截断 20 万字，参考书模式 30 万字（前端提示为第一道保险）。
 
 use tauri::{AppHandle, Emitter, State};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::llm;
-use crate::prompt::{parse_llm_json, style_batch_prompt, style_reduce_prompt};
+use crate::prompt::{
+    parse_llm_json, reference_batch_prompt, reference_reduce_prompt, style_batch_prompt,
+    style_reduce_prompt,
+};
 use crate::state::AppState;
 use crate::types::{LlmConfig, StyleCard, StyleCardSource};
 
@@ -20,8 +24,39 @@ pub const BATCH_MAX_CHARS: usize = 8000;
 /// 输入文本硬上限（20 万字，超出截断——前端已有提示，此处为第二道保险）
 pub const MAX_INPUT_CHARS: usize = 200_000;
 
+/// v4.6：参考书深度分析输入上限（30 万字）
+pub const MAX_REFERENCE_INPUT_CHARS: usize = 300_000;
+
 /// 两层归并的单层批次上限
 const REDUCE_FAN_IN: usize = 8;
+
+/// v4.6：分析模式——仅文风 / 完整参考书（结构·剧情·人设·世界观）
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnalyzeMode {
+    Style,
+    Reference,
+}
+
+impl AnalyzeMode {
+    fn from_str(s: Option<&str>) -> Self {
+        match s {
+            Some("reference") => Self::Reference,
+            _ => Self::Style,
+        }
+    }
+
+    fn is_reference(self) -> bool {
+        self == Self::Reference
+    }
+
+    fn max_chars(self) -> usize {
+        if self.is_reference() {
+            MAX_REFERENCE_INPUT_CHARS
+        } else {
+            MAX_INPUT_CHARS
+        }
+    }
+}
 
 /// 按段落边界把文本切批（每批 ≤ max_chars 字符）。
 /// 规则：优先在段落（\n）处断开；单段超限按 max_chars 硬切（尊重 char 边界）。
@@ -83,9 +118,14 @@ pub fn reduce_groups(parts: Vec<serde_json::Value>, fan_in: usize) -> Vec<Vec<se
     parts.chunks(fan_in).map(|c| c.to_vec()).collect()
 }
 
-/// 输入超 20 万字时截断（字符级）
+/// 输入超上限时截断（字符级）
+pub fn clamp_input_to(text: &str, max_chars: usize) -> String {
+    text.chars().take(max_chars).collect()
+}
+
+/// 输入超 20 万字时截断（字符级；v4.6 参考书模式改用 clamp_input_to）
 pub fn clamp_input(text: &str) -> String {
-    text.chars().take(MAX_INPUT_CHARS).collect()
+    clamp_input_to(text, MAX_INPUT_CHARS)
 }
 
 /// LLM JSON → StyleCard 字段映射（缺省兜底；id/createdAt 由调用方补齐）
@@ -104,12 +144,18 @@ fn stylecard_from_value(v: &serde_json::Value) -> StyleCard {
         id: String::new(),
         name: String::new(),
         created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: chrono::Utc::now().to_rfc3339(),
+        kind: String::new(),
         source: StyleCardSource::default(),
         structure: v["structure"].as_str().unwrap_or("").trim().to_string(),
         hooks: v["hooks"].as_str().unwrap_or("").trim().to_string(),
         characters: v["characters"].as_str().unwrap_or("").trim().to_string(),
         prose: v["prose"].as_str().unwrap_or("").trim().to_string(),
         samples,
+        plot: v["plot"].as_str().unwrap_or("").trim().to_string(),
+        character_sheet: v["characterSheet"].as_str().unwrap_or("").trim().to_string(),
+        world_setting: v["worldSetting"].as_str().unwrap_or("").trim().to_string(),
+        outline: v["outline"].as_str().unwrap_or("").trim().to_string(),
     }
 }
 
@@ -122,10 +168,16 @@ async fn analyze_batch(
     idx: usize,
     total: usize,
     batch: &str,
+    mode: AnalyzeMode,
     token: &CancellationToken,
 ) -> Result<serde_json::Value, String> {
-    let (system, user, max_tokens) = style_batch_prompt(title, idx, total, batch);
-    let usage = llm::UsageCtx::new(dir, book_id, "style_batch", None);
+    let (system, user, max_tokens) = if mode.is_reference() {
+        reference_batch_prompt(title, idx, total, batch)
+    } else {
+        style_batch_prompt(title, idx, total, batch)
+    };
+    let stage = if mode.is_reference() { "reference_batch" } else { "style_batch" };
+    let usage = llm::UsageCtx::new(dir, book_id, stage, None);
     for attempt in 0..2u32 {
         if token.is_cancelled() {
             return Err("STOPPED".into());
@@ -141,33 +193,54 @@ async fn analyze_batch(
     Err(format!("第 {idx} 批分析输出无法解析"))
 }
 
-/// 一次归并调用（map 同理：解析失败即 Err）
+/// 一次归并调用（map 同理：解析失败即 Err；参考书模式重试 1 次避免大 JSON 截断即失败）
 async fn reduce_once(
     config: &LlmConfig,
     dir: &std::path::Path,
     book_id: &str,
     title: &str,
     parts: &[serde_json::Value],
+    mode: AnalyzeMode,
     token: &CancellationToken,
 ) -> Result<serde_json::Value, String> {
     if token.is_cancelled() {
         return Err("STOPPED".into());
     }
-    let (system, user, max_tokens) = style_reduce_prompt(title, parts);
-    let usage = llm::UsageCtx::new(dir, book_id, "style_reduce", None);
-    let out = llm::call_model(config, &system, &user, max_tokens, Some(token), Some(&usage)).await?;
-    parse_llm_json(&out).ok_or_else(|| "归并输出无法解析，请重试".to_string())
+    let (system, user, max_tokens) = if mode.is_reference() {
+        reference_reduce_prompt(title, parts)
+    } else {
+        style_reduce_prompt(title, parts)
+    };
+    let stage = if mode.is_reference() { "reference_reduce" } else { "style_reduce" };
+    let usage = llm::UsageCtx::new(dir, book_id, stage, None);
+    let attempts = if mode.is_reference() { 2 } else { 1 };
+    for attempt in 0..attempts {
+        if token.is_cancelled() {
+            return Err("STOPPED".into());
+        }
+        let out = llm::call_model(config, &system, &user, max_tokens, Some(token), Some(&usage)).await?;
+        if let Some(v) = parse_llm_json(&out) {
+            return Ok(v);
+        }
+        if attempt + 1 < attempts {
+            eprintln!("参考书归并输出无法解析，重试一次");
+        }
+    }
+    Err("归并输出无法解析，请重试".to_string())
 }
 
-/// 拆书分析：map-reduce 产出风格卡并落盘（自动设为当前书籍挂载卡）
+/// 拆书分析：map-reduce 产出文风卡/参考书并落盘全局库（有书时自动设为该书挂载卡）。
+/// `mode` 缺省为 style；`reference` 会额外提炼结构拆解/剧情主线/人物档案/世界观。
 #[tauri::command]
 pub async fn style_analyze(
     app: AppHandle,
     state: State<'_, AppState>,
     book_id: String,
     text: String,
+    mode: Option<String>,
 ) -> Result<StyleCard, String> {
-    let text = clamp_input(&text);
+    let mode = AnalyzeMode::from_str(mode.as_deref());
+    let text = clamp_input_to(&text, mode.max_chars());
     if text.trim().is_empty() {
         return Err("拆书文本为空".into());
     }
@@ -176,7 +249,7 @@ pub async fn style_analyze(
     let guard = crate::state::TokenGuard::acquire(&state.stylecard_token, "已有拆书任务在运行中，请先停止或等待完成")?;
     let token = guard.token().clone();
     let task_id = Uuid::new_v4().simple().to_string();
-    let result = style_analyze_inner(&app, &state, &book_id, &text, &token, &task_id).await;
+    let result = style_analyze_inner(&app, &state, &book_id, &text, mode, &token, &task_id).await;
     if let Err(err) = &result {
         // 任务失败统一广播 error 事件（STOPPED 由前端通过中止流程感知，不重复播报）
         if err != "STOPPED" {
@@ -194,6 +267,7 @@ async fn style_analyze_inner(
     state: &State<'_, AppState>,
     book_id: &str,
     text: &str,
+    mode: AnalyzeMode,
     token: &CancellationToken,
     task_id: &str,
 ) -> Result<StyleCard, String> {
@@ -201,10 +275,24 @@ async fn style_analyze_inner(
     let config = llm::load_config_file(state)
         .filter(|c| !c.api_key.is_empty())
         .ok_or("未配置 API Key，请先到设置页配置")?;
-    // 卡片默认名取书名（story.json 缺失时退化为「风格卡」）
-    let title = crate::storage::load_story_from(&dir, book_id)
-        .map(|s| s.title)
-        .unwrap_or_else(|_| "风格卡".to_string());
+    // v4.5：未开书也能拆书——卡片默认名取书名；无书时用时间戳区分多张卡
+    // v4.6：参考书模式有书时加「参考书」后缀，避免与文风卡同名
+    let title = if book_id.trim().is_empty() {
+        if mode.is_reference() {
+            format!("参考书 · {}", chrono::Local::now().format("%m-%d %H:%M"))
+        } else {
+            format!("文风 · {}", chrono::Local::now().format("%m-%d %H:%M"))
+        }
+    } else {
+        let book_title = crate::storage::load_story_from(&dir, book_id)
+            .map(|s| s.title)
+            .unwrap_or_else(|_| "风格卡".to_string());
+        if mode.is_reference() {
+            format!("《{book_title}》参考书")
+        } else {
+            book_title
+        }
+    };
 
     let batches = split_batches(text, BATCH_MAX_CHARS);
     let total = batches.len();
@@ -224,7 +312,7 @@ async fn style_analyze_inner(
             return Err("STOPPED".into());
         }
         progress(i + 1, "map");
-        match analyze_batch(&config, &dir, book_id, &title, i + 1, total, batch, token).await {
+        match analyze_batch(&config, &dir, book_id, &title, i + 1, total, batch, mode, token).await {
             Ok(v) => parts.push(v),
             Err(e) if e == "STOPPED" => return Err("STOPPED".into()),
             Err(e) => {
@@ -242,7 +330,7 @@ async fn style_analyze_inner(
     let value = if parts.len() == 1 {
         parts.remove(0)
     } else if parts.len() <= REDUCE_FAN_IN {
-        reduce_once(&config, &dir, book_id, &title, &parts, token).await?
+        reduce_once(&config, &dir, book_id, &title, &parts, mode, token).await?
     } else {
         let groups = reduce_groups(parts, REDUCE_FAN_IN);
         let mut intermediates: Vec<serde_json::Value> = Vec::new();
@@ -250,24 +338,25 @@ async fn style_analyze_inner(
             if token.is_cancelled() {
                 return Err("STOPPED".into());
             }
-            let v = reduce_once(&config, &dir, book_id, &title, group, token).await?;
+            let v = reduce_once(&config, &dir, book_id, &title, group, mode, token).await?;
             intermediates.push(v);
             let _ = gi; // 两层归并中第一层进度不单独广播（phase 已标 reduce）
         }
-        reduce_once(&config, &dir, book_id, &title, &intermediates, token).await?
+        reduce_once(&config, &dir, book_id, &title, &intermediates, mode, token).await?
     };
 
-    /* ----- 组装 + 落盘 + 自动挂载 ----- */
+    /* ----- 组装 + 落盘全局文风库 + 有书时自动挂载 ----- */
     let mut card = stylecard_from_value(&value);
     card.name = title;
+    card.kind = if mode.is_reference() { "reference".into() } else { "style".into() };
     card.source = StyleCardSource { chars, batches: total };
-    // save_stylecard_core 会生成 sc_ 前缀 id 并做字段校验
-    let card = crate::storage::save_stylecard_core(&dir, book_id, card)?;
+    // v4.5：统一落盘全局文风库（未开书也能保存与复用）
+    let card = crate::storage::save_style_library_core(&dir, card)?;
     if skipped > 0 {
         eprintln!("拆书完成：{total} 批，跳过 {skipped} 批");
     }
-    // 单一挂载：新卡自动设为当前书籍的挂载卡（旧挂载被替换）
-    {
+    // 单一挂载：在书内拆书时新卡自动设为当前书籍的挂载卡（旧挂载被替换）
+    if !book_id.trim().is_empty() {
         let _g = crate::storage::write_lock();
         if let Ok(mut story) = crate::storage::load_story_from(&dir, book_id) {
             story.style_card_id = Some(card.id.clone());
@@ -404,6 +493,18 @@ mod tests {
     }
 
     #[test]
+    fn test_reference_mode_cap_and_parse() {
+        assert_eq!(AnalyzeMode::from_str(None), AnalyzeMode::Style);
+        assert_eq!(AnalyzeMode::from_str(Some("style")), AnalyzeMode::Style);
+        assert_eq!(AnalyzeMode::from_str(Some("reference")), AnalyzeMode::Reference);
+        assert_eq!(AnalyzeMode::Reference.max_chars(), MAX_REFERENCE_INPUT_CHARS);
+        assert_eq!(AnalyzeMode::Style.max_chars(), MAX_INPUT_CHARS);
+        let big = "字".repeat(MAX_REFERENCE_INPUT_CHARS + 5000);
+        let clamped = clamp_input_to(&big, AnalyzeMode::Reference.max_chars());
+        assert_eq!(clamped.chars().count(), MAX_REFERENCE_INPUT_CHARS);
+    }
+
+    #[test]
     fn test_stylecard_from_value_defaults() {
         let v: serde_json::Value = serde_json::from_str(
             r#"{"structure":"三幕推进","hooks":"章末悬念","characters":"以对话立人","prose":"短句冷峻","samples":["样章A","  ","样章B","样章C","样章D"]}"#,
@@ -418,5 +519,19 @@ mod tests {
         // 缺键全兜底
         let empty = stylecard_from_value(&serde_json::json!({}));
         assert!(empty.structure.is_empty() && empty.samples.is_empty());
+        assert!(empty.plot.is_empty() && empty.outline.is_empty());
+    }
+
+    #[test]
+    fn test_stylecard_from_value_reads_reference_fields() {
+        let v: serde_json::Value = serde_json::from_str(
+            r#"{"plot":"少年出山复仇","characterSheet":"林川：主角/坚韧","worldSetting":"灵气复苏","outline":"卷一立身 卷二争锋","structure":"三幕","prose":"短句"}"#,
+        )
+        .unwrap();
+        let card = stylecard_from_value(&v);
+        assert_eq!(card.plot, "少年出山复仇");
+        assert_eq!(card.character_sheet, "林川：主角/坚韧");
+        assert_eq!(card.world_setting, "灵气复苏");
+        assert_eq!(card.outline, "卷一立身 卷二争锋");
     }
 }

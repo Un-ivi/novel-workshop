@@ -31,15 +31,15 @@ enum HeadingKind {
 }
 
 #[derive(Debug, Clone)]
-struct ChapterDraft {
-    title: String,
-    body: String,
+pub(crate) struct ChapterDraft {
+    pub title: String,
+    pub body: String,
 }
 
 #[derive(Debug, Clone)]
-struct VolumeDraft {
-    title: String,
-    chapters: Vec<ChapterDraft>,
+pub(crate) struct VolumeDraft {
+    pub title: String,
+    pub chapters: Vec<ChapterDraft>,
 }
 
 fn split_manuscript(text: &str) -> Vec<VolumeDraft> {
@@ -334,7 +334,7 @@ fn decode_gbk(bytes: &[u8]) -> String {
 
 /* ---------- 文件读取 ---------- */
 
-fn suggested_title(path: &str) -> String {
+pub(crate) fn suggested_title(path: &str) -> String {
     Path::new(path)
         .file_stem()
         .map(|s| s.to_string_lossy().trim().to_string())
@@ -342,7 +342,7 @@ fn suggested_title(path: &str) -> String {
         .unwrap_or_else(|| "导入的书".into())
 }
 
-fn read_and_split(path: &str) -> Result<(String, Vec<VolumeDraft>), String> {
+pub(crate) fn read_and_split(path: &str) -> Result<(String, Vec<VolumeDraft>), String> {
     let p = Path::new(path);
     let meta = fs::metadata(p).map_err(|e| format!("读取文件失败：{e}"))?;
     if !meta.is_file() {

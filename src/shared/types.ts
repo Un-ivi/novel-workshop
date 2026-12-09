@@ -942,14 +942,14 @@ export interface Api {
   readTextFile(path: string): Promise<string>
 
   /* ----- v2.4：拆书风格卡 / 每日写作目标 / 初稿对比 ----- */
-  /** 列出书籍的全部风格卡（novels/<书>/stylecards/，按创建时间倒序） */
-  listStylecards(bookId: string): Promise<StyleCard[]>
-  /** 保存风格卡（id 为空则由后端生成 sc_ 前缀 id），返回带 id 的卡片 */
-  saveStylecard(bookId: string, card: StyleCard): Promise<StyleCard>
-  /** 删除风格卡（幂等） */
-  deleteStylecard(bookId: string, cardId: string): Promise<void>
-  /** 启动拆书分析（阻塞式；进度走 onStylecardProgress，结果走 onStylecardDone） */
-  styleAnalyze(bookId: string, text: string): Promise<void>
+  /** v4.5：列出全局文风库（data/style-library/，按创建时间倒序；无需打开书） */
+  styleLibraryList(): Promise<StyleCard[]>
+  /** v4.5：保存/更新全局文风库中的风格卡（id 为空则由后端生成 sc_ 前缀 id），返回带 id 的卡片 */
+  styleLibrarySave(card: StyleCard): Promise<StyleCard>
+  /** v4.5：从全局文风库删除风格卡（幂等） */
+  styleLibraryDelete(cardId: string): Promise<void>
+  /** 启动拆书分析（阻塞式；bookId 为空表示只入库不挂载；mode=reference 时额外提炼结构/剧情/人设/世界观；进度走 onStylecardProgress，结果走 onStylecardDone） */
+  styleAnalyze(bookId: string, text: string, mode?: StyleAnalyzeMode): Promise<void>
   /** 中止当前拆书分析 */
   styleAnalyzeAbort(): void
   /** stylecard://progress 事件订阅 */
@@ -958,6 +958,30 @@ export interface Api {
   onStylecardDone(listener: (e: StylecardDoneEvent) => void): () => void
   /** stylecard://error 事件订阅 */
   onStylecardError(listener: (e: StylecardErrorEvent) => void): () => void
+
+  /* ----- v4.7：长书拆解 ----- */
+  /** 预检导入文件：识别书名、章数与总字数 */
+  refIndexPreview(path: string): Promise<RefIndexPreview>
+  /** 开始建索引（同一来源文件未完成时自动续跑；进度走 onRefIndexProgress） */
+  refIndexStart(path: string, title?: string | null): Promise<RefIndexMeta>
+  /** 续跑指定索引 */
+  refIndexResume(id: string): Promise<RefIndexMeta>
+  /** 列出全部长书索引（按更新时间倒序） */
+  refIndexList(): Promise<RefIndexMeta[]>
+  /** 删除索引（含原文缓存） */
+  refIndexDelete(id: string): Promise<void>
+  /** 中止当前索引任务（已写入章节保留） */
+  refIndexAbort(): void
+  /** 检索问答：本地召回 Top 章 + 回读原文片段后由模型回答 */
+  refIndexAsk(id: string, question: string): Promise<RefAskResult>
+  /** 回读某章原文 */
+  refIndexChapter(id: string, idx: number): Promise<string>
+  /** refindex://progress 事件订阅 */
+  onRefIndexProgress(listener: (e: RefIndexProgressEvent) => void): () => void
+  /** refindex://done 事件订阅 */
+  onRefIndexDone(listener: (e: RefIndexDoneEvent) => void): () => void
+  /** refindex://error 事件订阅 */
+  onRefIndexError(listener: (e: RefIndexErrorEvent) => void): () => void
   /** 读取全局每日写作目标字数（config.json dailyGoal，0 = 未设置） */
   getDailyGoal(): Promise<number>
   /** 写入全局每日写作目标字数 */
@@ -1122,12 +1146,16 @@ export interface StyleCardSource {
   batches: number
 }
 
-/** 风格卡（novels/<书>/stylecards/<id>.json） */
+/** 风格卡 / 参考书（全局 data/style-library/<id>.json） */
 export interface StyleCard {
   /** 后端生成，sc_ 前缀 */
   id: string
   name: string
   createdAt: string
+  /** v4.5：最后修改时间（WebDAV 同步变更判定） */
+  updatedAt: string
+  /** v4.6：`style` 仅文风 / `reference` 完整参考书；旧卡空串按 style 处理 */
+  kind: string
   source: StyleCardSource
   /** 情节结构规律 */
   structure: string
@@ -1139,7 +1167,18 @@ export interface StyleCard {
   prose: string
   /** 范文片段（1-3 段） */
   samples: string[]
+  /** v4.6：剧情主线与关键事件（参考书） */
+  plot: string
+  /** v4.6：主要人物档案（参考书） */
+  characterSheet: string
+  /** v4.6：世界观与关键设定（参考书） */
+  worldSetting: string
+  /** v4.6：全书结构拆解（参考书） */
+  outline: string
 }
+
+/** v4.6：拆书模式——仅文风 / 完整参考书 */
+export type StyleAnalyzeMode = 'style' | 'reference'
 
 /** stylecard://progress 载荷 */
 export interface StylecardProgressEvent {
@@ -1157,6 +1196,77 @@ export interface StylecardDoneEvent {
 
 /** stylecard://error 载荷 */
 export interface StylecardErrorEvent {
+  taskId: string
+  error: string
+}
+
+/* ----- v4.7：长书拆解（章节索引 + 按需检索问答） ----- */
+
+/** 单章索引（data/reference-index/<id>/chapters.jsonl） */
+export interface RefChapterIndex {
+  idx: number
+  volume: string
+  title: string
+  words: number
+  summary: string
+  characters: string[]
+  places: string[]
+  events: string[]
+  tags: string[]
+}
+
+/** 长书索引元信息 */
+export interface RefIndexMeta {
+  /** rx_ 前缀 */
+  id: string
+  title: string
+  sourcePath: string
+  sourceChars: number
+  totalChapters: number
+  indexedChapters: number
+  /** indexing / ready / stopped */
+  status: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** 建索引前的预检结果 */
+export interface RefIndexPreview {
+  title: string
+  totalChapters: number
+  totalWords: number
+}
+
+/** 检索命中的章节 + 回读的原文片段 */
+export interface RefSearchHit {
+  idx: number
+  volume: string
+  title: string
+  score: number
+  snippet: string
+}
+
+/** 检索问答结果 */
+export interface RefAskResult {
+  answer: string
+  hits: RefSearchHit[]
+}
+
+/** refindex://progress 载荷 */
+export interface RefIndexProgressEvent {
+  taskId: string
+  current: number
+  total: number
+}
+
+/** refindex://done 载荷 */
+export interface RefIndexDoneEvent {
+  taskId: string
+  meta: RefIndexMeta
+}
+
+/** refindex://error 载荷 */
+export interface RefIndexErrorEvent {
   taskId: string
   error: string
 }
@@ -1398,7 +1508,7 @@ export interface FollowupResult {
   degraded: boolean
 }
 
-/** v2.9：跨书风格卡列表条目（style_list_all 返回，标注来源书名） */
+/** v2.9：跨书风格卡列表条目（style_list_all 返回，标注来源书名；v4.5 全局库条目 bookId 为空、书名为「参考书库」） */
 export interface StyleCardListItem {
   bookId: string
   bookTitle: string

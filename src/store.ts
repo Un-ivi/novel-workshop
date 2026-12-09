@@ -22,6 +22,8 @@ import type {
   OutlineItem,
   PipelineConfig,
   PipelineStageEvent,
+  RefAskResult,
+  RefIndexMeta,
   RevisionItemState,
   RevisionPlan,
   RevisionProgressEvent,
@@ -32,6 +34,7 @@ import type {
   StyleCard,
   StyleCardListItem,
   StyleCardRef,
+  StyleAnalyzeMode,
   Theme,
   TrashChapter,
   WorldSummary
@@ -75,6 +78,7 @@ export type View =
   | 'audit'
   | 'analysis'
   | 'stylecard'
+  | 'refindex'
   | 'revision'
   | 'world'
   | 'inspire'
@@ -183,6 +187,21 @@ interface State {
   styleProgress: { current: number; total: number; phase: 'map' | 'reduce' } | null
   /** 拆书错误（STOPPED 中断不算错误） */
   styleError: string | null
+  /* ----- v4.7：长书拆解 ----- */
+  /** 已建立的长书索引（按更新时间倒序） */
+  refIndexes: RefIndexMeta[]
+  /** 索引任务运行中 */
+  refIndexRunning: boolean
+  /** 索引进度（refindex://progress） */
+  refIndexProgress: { current: number; total: number } | null
+  /** 索引错误 */
+  refIndexError: string | null
+  /** 当前选中的索引 id（问答面板） */
+  activeRefIndexId: string | null
+  /** 问答结果 */
+  refAnswer: RefAskResult | null
+  /** 问答请求中 */
+  refAsking: boolean
   /** 全局每日写作目标字数（0 = 未设置；来自 config.json dailyGoal） */
   dailyGoal: number
   /** v2.10：预算总览（启动/设置变更/任务结束后刷新；null = 未加载） */
@@ -348,7 +367,7 @@ interface State {
   /** 打开书后加载全部风格卡 */
   loadStylecards(): Promise<void>
   /** 启动拆书分析（结果经 stylecard://done 事件回传；返回是否成功入队） */
-  runStyleAnalyze(text: string): boolean
+  runStyleAnalyze(text: string, mode?: StyleAnalyzeMode): boolean
   /** 中止拆书任务 */
   abortStyleAnalyze(): void
   /** 挂载/卸载风格卡（cardId=null 卸载），写回 story.json */
@@ -357,6 +376,23 @@ interface State {
   renameStylecard(cardId: string, name: string): Promise<void>
   /** 删除风格卡（若已挂载则同时卸载） */
   removeStylecard(cardId: string): Promise<void>
+  /* ----- v4.7：长书拆解 ----- */
+  /** 加载全部长书索引 */
+  loadRefIndexes(): Promise<void>
+  /** 选择/取消选择问答用的索引 */
+  selectRefIndex(id: string | null): void
+  /** 开始建索引（来源文件未完成时自动续跑） */
+  startRefIndex(path: string, title?: string): boolean
+  /** 续跑已有索引 */
+  resumeRefIndex(id: string): boolean
+  /** 中止索引任务 */
+  abortRefIndex(): void
+  /** 删除索引 */
+  removeRefIndex(id: string): Promise<void>
+  /** 检索问答 */
+  askRefIndex(id: string, question: string): Promise<void>
+  /** 回读某章原文 */
+  readRefIndexChapter(id: string, idx: number): Promise<string>
   /** 读取全局每日写作目标（config.json dailyGoal） */
   loadDailyGoal(): Promise<void>
   /* v2.10 */
@@ -628,6 +664,13 @@ export const useStore = create<State>()((set, get) => ({
   styleRunning: false,
   styleProgress: null,
   styleError: null,
+  refIndexes: [],
+  refIndexRunning: false,
+  refIndexProgress: null,
+  refIndexError: null,
+  activeRefIndexId: null,
+  refAnswer: null,
+  refAsking: false,
   dailyGoal: 0,
   budget: null,
   syncHint: null,
@@ -1605,28 +1648,26 @@ export const useStore = create<State>()((set, get) => ({
 
   /* ----- v2.4：拆书风格卡 ----- */
 
-  /** 打开书后加载全部风格卡 */
+  /** v4.5：加载全局文风库（不依赖是否打开书） */
   async loadStylecards() {
-    const { story } = get()
-    if (!story) return
     try {
-      set({ stylecards: await window.api.listStylecards(story.id) })
+      set({ stylecards: await window.api.styleLibraryList() })
     } catch {
       /* 读取失败保持空列表 */
     }
   },
 
-  /** 启动拆书分析：style_analyze 是异步命令，结果经事件回传（done/error） */
-  runStyleAnalyze(text) {
+  /** 启动拆书分析：未开书时只入库（bookId 传空），mode=reference 时额外提炼参考书内容 */
+  runStyleAnalyze(text, mode = 'reference') {
     const s = get()
-    if (!s.story || s.styleRunning) return false
+    if (s.styleRunning) return false
     if (!text.trim()) {
       set({ styleError: '请先粘贴或导入要拆解的文本' })
       return false
     }
     set({ styleRunning: true, styleProgress: null, styleError: null })
     // 结果经 stylecard://done / stylecard://error 事件回传；invoke 的 rejection 同样由 error 事件兜底
-    window.api.styleAnalyze(s.story.id, text).catch(() => {})
+    window.api.styleAnalyze(s.story?.id ?? '', text, mode).catch(() => {})
     return true
   },
 
@@ -1634,7 +1675,7 @@ export const useStore = create<State>()((set, get) => ({
     window.api.styleAnalyzeAbort()
   },
 
-  /** 挂载/卸载风格卡：更新 story.styleCardId 并落盘 story.json */
+  /** 挂载/卸载风格卡：仅打开书时写回 story.styleCardId */
   async mountStylecard(cardId) {
     const s = get()
     if (!s.story) return
@@ -1646,20 +1687,18 @@ export const useStore = create<State>()((set, get) => ({
   /** 重命名风格卡并刷新列表 */
   async renameStylecard(cardId, name) {
     const s = get()
-    if (!s.story) return
     const card = s.stylecards.find((c) => c.id === cardId)
     if (!card || !name.trim()) return
-    const saved = await window.api.saveStylecard(s.story.id, { ...card, name: name.trim() })
+    const saved = await window.api.styleLibrarySave({ ...card, name: name.trim() })
     set({ stylecards: s.stylecards.map((c) => (c.id === cardId ? saved : c)) })
   },
 
-  /** 删除风格卡；若为当前挂载卡则同时卸载 */
+  /** 删除风格卡；若正是当前书挂载卡则同时卸载 */
   async removeStylecard(cardId) {
     const s = get()
-    if (!s.story) return
-    await window.api.deleteStylecard(s.story.id, cardId)
+    await window.api.styleLibraryDelete(cardId)
     const patch: Partial<State> = { stylecards: s.stylecards.filter((c) => c.id !== cardId) }
-    if (s.story.styleCardId === cardId) {
+    if (s.story && s.story.styleCardId === cardId) {
       const story = { ...s.story, styleCardId: null }
       patch.story = story
       await saveStoryNow(story)
@@ -1667,8 +1706,71 @@ export const useStore = create<State>()((set, get) => ({
     set(patch as never)
   },
 
-  /* ----- v2.4：每日写作目标 ----- */
+  /* ----- v4.7：长书拆解 ----- */
 
+  async loadRefIndexes() {
+    try {
+      set({ refIndexes: await window.api.refIndexList() })
+    } catch {
+      /* 读取失败保持空列表 */
+    }
+  },
+
+  selectRefIndex(id) {
+    set({ activeRefIndexId: id, refAnswer: null, refIndexError: null })
+  },
+
+  startRefIndex(path, title) {
+    const s = get()
+    if (s.refIndexRunning) return false
+    set({ refIndexRunning: true, refIndexProgress: null, refIndexError: null, refAnswer: null })
+    window.api
+      .refIndexStart(path, title)
+      .then((meta) => set({ activeRefIndexId: meta.id }))
+      .catch((e) => set({ refIndexRunning: false, refIndexProgress: null, refIndexError: String(e) }))
+    return true
+  },
+
+  resumeRefIndex(id) {
+    const s = get()
+    if (s.refIndexRunning) return false
+    set({ refIndexRunning: true, refIndexProgress: null, refIndexError: null, activeRefIndexId: id })
+    window.api
+      .refIndexResume(id)
+      .catch((e) => set({ refIndexRunning: false, refIndexProgress: null, refIndexError: String(e) }))
+    return true
+  },
+
+  abortRefIndex() {
+    window.api.refIndexAbort()
+  },
+
+  async removeRefIndex(id) {
+    await window.api.refIndexDelete(id)
+    const s = get()
+    set({
+      refIndexes: s.refIndexes.filter((m) => m.id !== id),
+      activeRefIndexId: s.activeRefIndexId === id ? null : s.activeRefIndexId,
+      refAnswer: s.activeRefIndexId === id ? null : s.refAnswer
+    })
+  },
+
+  async askRefIndex(id, question) {
+    const q = question.trim()
+    if (!q || get().refAsking) return
+    set({ refAsking: true, refIndexError: null })
+    try {
+      set({ refAnswer: await window.api.refIndexAsk(id, q), refAsking: false })
+    } catch (e) {
+      set({ refAsking: false, refIndexError: String(e) })
+    }
+  },
+
+  async readRefIndexChapter(id, idx) {
+    return window.api.refIndexChapter(id, idx)
+  },
+
+  /* ----- v2.4：每日写作目标 ----- */
   /** 读取全局每日写作目标（config.json dailyGoal） */
   async loadDailyGoal() {
     try {
@@ -2589,6 +2691,13 @@ export const useStore = create<State>()((set, get) => ({
       styleRunning: false,
       styleProgress: null,
       styleError: null,
+      refIndexes: [],
+      refIndexRunning: false,
+      refIndexProgress: null,
+      refIndexError: null,
+      activeRefIndexId: null,
+      refAnswer: null,
+      refAsking: false,
       dailyGoal: 0,
   budget: null,
   syncHint: null,
@@ -3196,18 +3305,17 @@ tauriApi.onStylecardDone((e) => {
   const s = useStore.getState()
   const cardId = e.cardId
   const finish = async () => {
-    // 新卡落盘后重载列表并复位进度态
-    if (s.story) {
-      try {
-        const cards = await window.api.listStylecards(s.story.id)
-        // stylecard://done 不回传 bookId，但拆书期间不会切书（运行中视图锁定），
-        // 用「列表中存在该 cardId」做兜底校验
-        useStore.setState({ stylecards: cards.some((c) => c.id === cardId) ? cards : s.stylecards })
-      } catch {
-        /* 保持旧列表 */
-      }
+    // 新卡落盘后重载全局文风库并复位进度态
+    try {
+      const cards = await window.api.styleLibraryList()
+      useStore.setState({ stylecards: cards.some((c) => c.id === cardId) ? cards : s.stylecards })
+    } catch {
+      /* 保持旧列表 */
     }
-    useStore.setState({ styleRunning: false, styleProgress: null })
+    const patch: Partial<State> = { styleRunning: false, styleProgress: null }
+    // 有书时后端会把它设为该书挂载卡，本地 story 同步更新（不重读 story.json，避免覆盖未保存编辑）
+    if (s.story) patch.story = { ...s.story, styleCardId: cardId }
+    useStore.setState(patch)
   }
   void finish()
 })
@@ -3218,6 +3326,29 @@ tauriApi.onStylecardError((e) => {
     styleProgress: null,
     styleError: e.error
   })
+})
+
+/* ---------- v4.7：长书索引事件接线 ---------- */
+
+tauriApi.onRefIndexProgress((e) => {
+  useStore.setState({ refIndexProgress: { current: e.current, total: e.total } })
+})
+
+tauriApi.onRefIndexDone((e) => {
+  const s = useStore.getState()
+  const has = s.refIndexes.some((m) => m.id === e.meta.id)
+  useStore.setState({
+    refIndexRunning: false,
+    refIndexProgress: null,
+    refIndexes: has
+      ? s.refIndexes.map((m) => (m.id === e.meta.id ? e.meta : m))
+      : [e.meta, ...s.refIndexes],
+    activeRefIndexId: e.meta.id
+  })
+})
+
+tauriApi.onRefIndexError((e) => {
+  useStore.setState({ refIndexRunning: false, refIndexProgress: null, refIndexError: e.error })
 })
 
 /* ---------- v2.5：改稿执行事件接线 ---------- */

@@ -1004,15 +1004,15 @@ export default function InspireView() {
                 className="flex w-full items-center justify-between px-5 py-3.5 text-left"
               >
                 <span>
-                  <span className="text-sm font-bold">沿用既有文风 / 世界观</span>
-                  <span className="ml-2.5 text-[11px] text-[var(--dim)]">可复用已拆好风格卡与共享世界观，成书自动挂接</span>
+                  <span className="text-sm font-bold">沿用参考书 / 世界观</span>
+                  <span className="ml-2.5 text-[11px] text-[var(--dim)]">可复用参考书（含文风/结构/剧情/人设）与共享世界观，成书自动挂接</span>
                 </span>
                 <span className={`text-xs text-[var(--dim)] transition-transform duration-300 ${assetsOpen ? 'rotate-180' : ''}`}>▼</span>
               </button>
               {assetsOpen && (
                 <div className="border-t border-[var(--border)] px-5 py-4">
-                  {/* 风格卡单选（含"不使用"） */}
-                  <p className="text-xs font-semibold text-[var(--dim)]">风格卡（单选）</p>
+                  {/* 参考书/文风卡单选（含"不使用"） */}
+                  <p className="text-xs font-semibold text-[var(--dim)]">参考书 / 文风卡（单选）</p>
                   <div className="mt-2 space-y-2">
                     <button
                       onClick={() => selectStyleCard(null)}
@@ -1040,7 +1040,9 @@ export default function InspireView() {
                           <span className={`h-3.5 w-3.5 shrink-0 rounded-full border ${active ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--dim)]'}`} />
                           <span className="min-w-0 flex-1">
                             <span className={`block truncate text-xs font-medium ${active ? 'text-[var(--accent)]' : ''}`}>{item.card.name}</span>
-                            <span className="mt-0.5 block truncate text-[11px] text-[var(--dim)]">来自《{item.bookTitle}》</span>
+                            <span className="mt-0.5 block truncate text-[11px] text-[var(--dim)]">
+                              {item.bookId ? `来自《${item.bookTitle}》` : '来自参考书库'}
+                            </span>
                           </span>
                         </button>
                       )
@@ -1049,7 +1051,7 @@ export default function InspireView() {
                       <p className="rounded-lg bg-amber-400/10 px-3 py-2 text-[11px] text-amber-500">原资产已删除，成书时将自动跳过</p>
                     )}
                     {styleAssets.length === 0 && (
-                      <p className="text-[11px] text-[var(--dim)]">还没有任何风格卡，可在书内用「拆书分析」生成</p>
+                      <p className="text-[11px] text-[var(--dim)]">还没有任何参考书，可在「参考书」页导入作品拆解生成</p>
                     )}
                   </div>
 

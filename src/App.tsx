@@ -17,6 +17,7 @@ import StoryMapView from './components/StoryMapView'
 import AuditView from './components/AuditView'
 import BookAnalysisView from './components/BookAnalysisView'
 import StyleAnalyzeView from './components/StyleAnalyzeView'
+import RefIndexView from './components/RefIndexView'
 import RevisionView from './components/RevisionView'
 import WorldView from './components/WorldView'
 import InspireView from './components/InspireView'
@@ -251,6 +252,8 @@ export default function App() {
         return <BookAnalysisView />
       case 'stylecard':
         return <StyleAnalyzeView />
+      case 'refindex':
+        return <RefIndexView />
       case 'revision':
         return <RevisionView />
       case 'inspiration':

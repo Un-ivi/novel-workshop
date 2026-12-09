@@ -1,8 +1,10 @@
 //! v4.4：WebDAV 同步（无需自建服务器）
 //!
 //! 远端结构（相对用户填写的 WebDAV 根地址）：
-//!   novel-workshop/manifest.json        书籍清单（id / 标题 / 更新时间）
+//!   novel-workshop/manifest.json        书籍 / 共享世界观 / 全局文风库清单
 //!   novel-workshop/books/<id>.nwarc     每本书一个整书归档
+//!   novel-workshop/worlds/<id>.json     每个共享世界观库一个包
+//!   novel-workshop/styles/<id>.json     每张文风卡一个 JSON
 //!
 //! 同步策略：按书比较 `story.updatedAt`，只传更新的那一侧；
 //! 首次同步或两端都改过时视为冲突——把远端版本另存为「同步冲突副本」，
@@ -21,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::state::AppState;
-use crate::types::{BookMeta, WebdavConfig, WebdavSyncSummary, WorldMeta};
+use crate::types::{BookMeta, StyleCard, WebdavConfig, WebdavSyncSummary, WorldMeta};
 use crate::worlds::{build_world_package, import_world_package_with_id, WorldPackage};
 
 /// 防止两端同时点「立即同步」
@@ -43,6 +45,8 @@ struct RemoteManifest {
     books: BTreeMap<String, RemoteBook>,
     /// v4.4.5：共享世界观库清单（旧 manifest 无此字段 → 空表）
     worlds: BTreeMap<String, RemoteWorld>,
+    /// v4.5：全局文风库清单（旧 manifest 无此字段 → 空表）
+    styles: BTreeMap<String, RemoteStyle>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -57,6 +61,15 @@ struct RemoteBook {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct RemoteWorld {
+    id: String,
+    name: String,
+    updated_at: String,
+    file_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RemoteStyle {
     id: String,
     name: String,
     updated_at: String,
@@ -374,6 +387,33 @@ async fn download_world_package(
     serde_json::from_str::<WorldPackage>(&text).map_err(|e| format!("世界观包解析失败：{e}"))
 }
 
+/* ---------- v4.5：全局文风库同步 ---------- */
+
+/// 收集本地全局文风库（updatedAt 为空时由存储层用 createdAt 归一）
+fn collect_local_styles(dir: &Path) -> Vec<StyleCard> {
+    crate::storage::list_style_library_core(dir).unwrap_or_default()
+}
+
+/// 下载单张文风卡（JSON）
+async fn download_style_card(
+    client: &Client,
+    cfg: &WebdavConfig,
+    root: &str,
+    card_id: &str,
+) -> Result<StyleCard, String> {
+    let url = format!("{root}/styles/{card_id}.json");
+    let resp = request(client, cfg, Method::GET, &url)
+        .send()
+        .await
+        .map_err(|e| format!("下载文风卡失败：{e}"))?;
+    let st = resp.status();
+    if !st.is_success() {
+        return Err(http_err("下载文风卡", st));
+    }
+    let text = resp.text().await.map_err(|e| format!("下载文风卡失败：{e}"))?;
+    serde_json::from_str::<StyleCard>(&text).map_err(|e| format!("文风卡解析失败：{e}"))
+}
+
 #[tauri::command]
 pub async fn webdav_sync(
     app: AppHandle,
@@ -424,6 +464,7 @@ pub(crate) async fn sync_core(
     ensure_collection(&client, &cfg, &root).await?;
     ensure_collection(&client, &cfg, &format!("{root}/books")).await?;
     ensure_collection(&client, &cfg, &format!("{root}/worlds")).await?;
+    ensure_collection(&client, &cfg, &format!("{root}/styles")).await?;
 
     let mut manifest = fetch_manifest(&client, &cfg, &root).await?.unwrap_or_default();
     manifest.format = "nw-sync".into();
@@ -450,6 +491,17 @@ pub(crate) async fn sync_core(
         .cloned()
         .collect();
 
+    // v4.5：全局文风库（顶层 style-library/，不随书打包）
+    let local_styles = collect_local_styles(dir);
+    let local_style_ids: std::collections::BTreeSet<String> =
+        local_styles.iter().map(|c| c.id.clone()).collect();
+    let remote_only_styles: Vec<RemoteStyle> = manifest
+        .styles
+        .values()
+        .filter(|r| !local_style_ids.contains(&r.id))
+        .cloned()
+        .collect();
+
     let book_total = if download {
         locals.len() + remote_only.len()
     } else {
@@ -460,7 +512,12 @@ pub(crate) async fn sync_core(
     } else {
         local_worlds.len()
     };
-    let total = (book_total + world_total) as u32;
+    let style_total = if download {
+        local_styles.len() + remote_only_styles.len()
+    } else {
+        local_styles.len()
+    };
+    let total = (book_total + world_total + style_total) as u32;
     let mut summary = WebdavSyncSummary::default();
     let last_sync = cfg.last_sync_at.clone();
     let mut current = 0u32;
@@ -729,6 +786,153 @@ pub(crate) async fn sync_core(
         }
     }
 
+    // v4.5：全局文风库同步（同一套策略：按 updatedAt 单向传输，冲突留副本）
+    for card in &local_styles {
+        current += 1;
+        let remote = manifest.styles.get(&card.id).cloned();
+        let local_changed = match last_sync.as_deref() {
+            Some(l) => card.updated_at.as_str() > l,
+            None => true,
+        };
+        let remote_changed = match (&remote, last_sync.as_deref()) {
+            (Some(r), Some(l)) => r.updated_at.as_str() > l,
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let is_conflict = remote
+            .as_ref()
+            .map(|r| local_changed && remote_changed && r.updated_at != card.updated_at)
+            .unwrap_or(false);
+
+        if !download {
+            let remote_blocks = remote
+                .as_ref()
+                .map(|r| remote_changed || r.updated_at.as_str() >= card.updated_at.as_str())
+                .unwrap_or(false);
+            if remote_blocks {
+                summary.skipped += 1;
+                continue;
+            }
+        } else if let Some(r) = remote.as_ref() {
+            if is_conflict {
+                // 远端版本另存为新文风卡（新 id），再用本地版本覆盖远端
+                let result = async {
+                    let mut copy = download_style_card(&client, &cfg, &root, &r.id).await?;
+                    copy.id = crate::storage::new_stylecard_id();
+                    copy.name = format!(
+                        "{}（同步冲突 {}）",
+                        r.name,
+                        chrono::Local::now().format("%m-%d %H:%M")
+                    );
+                    copy.updated_at = chrono::Utc::now().to_rfc3339();
+                    crate::storage::write_style_library_card(dir, &copy)
+                }
+                .await;
+                match result {
+                    Ok(()) => {
+                        summary.conflicts += 1;
+                        emit_progress(
+                            app,
+                            "conflict",
+                            current,
+                            total,
+                            &format!("文风卡《{}》发现两端修改，已保留冲突副本", card.name),
+                        );
+                    }
+                    Err(e) => {
+                        summary.errors.push(format!("文风卡《{}》冲突副本：{e}", card.name));
+                        continue;
+                    }
+                }
+            } else if card.updated_at <= r.updated_at {
+                if card.updated_at < r.updated_at {
+                    let result = async {
+                        let mut rc = download_style_card(&client, &cfg, &root, &r.id).await?;
+                        // 保留远端 id 与 updatedAt，避免本端被误判为新改动
+                        rc.id = r.id.clone();
+                        crate::storage::write_style_library_card(dir, &rc)
+                    }
+                    .await;
+                    match result {
+                        Ok(()) => summary.downloaded += 1,
+                        Err(e) => summary.errors.push(format!("文风卡《{}》下载：{e}", card.name)),
+                    }
+                } else {
+                    summary.skipped += 1;
+                }
+                emit_progress(
+                    app,
+                    "done",
+                    current,
+                    total,
+                    &format!("文风卡《{}》已是最新", card.name),
+                );
+                continue;
+            }
+        }
+
+        // 本地更新 / 远端不存在 / 冲突处理后上传本地版本
+        let upload_result = async {
+            let json =
+                serde_json::to_string_pretty(card).map_err(|e| format!("序列化文风卡失败：{e}"))?;
+            put_bytes(
+                &client,
+                &cfg,
+                &format!("{root}/styles/{}.json", card.id),
+                json.into_bytes(),
+                "上传文风卡",
+            )
+            .await
+        }
+        .await;
+        match upload_result {
+            Ok(()) => {
+                summary.uploaded += 1;
+                manifest.styles.insert(
+                    card.id.clone(),
+                    RemoteStyle {
+                        id: card.id.clone(),
+                        name: card.name.clone(),
+                        updated_at: card.updated_at.clone(),
+                        file_name: format!("styles/{}.json", card.id),
+                    },
+                );
+                emit_progress(
+                    app,
+                    "upload",
+                    current,
+                    total,
+                    &format!("文风卡《{}》已上传", card.name),
+                );
+            }
+            Err(e) => summary.errors.push(format!("文风卡《{}》上传：{e}", card.name)),
+        }
+    }
+
+    // 远端有、本地没有的文风卡 → 下载（仅完整同步）
+    for rs in remote_only_styles.iter().filter(|_| download).cloned() {
+        current += 1;
+        let result = async {
+            let mut rc = download_style_card(&client, &cfg, &root, &rs.id).await?;
+            rc.id = rs.id.clone();
+            crate::storage::write_style_library_card(dir, &rc)
+        }
+        .await;
+        match result {
+            Ok(()) => {
+                summary.downloaded += 1;
+                emit_progress(
+                    app,
+                    "download",
+                    current,
+                    total,
+                    &format!("文风卡《{}》已下载", rs.name),
+                );
+            }
+            Err(e) => summary.errors.push(format!("文风卡《{}》下载：{e}", rs.name)),
+        }
+    }
+
     manifest.updated_at = chrono::Utc::now().to_rfc3339();
     let manifest_json =
         serde_json::to_string_pretty(&manifest).map_err(|e| format!("序列化远端清单失败：{e}"))?;
@@ -905,6 +1109,37 @@ mod tests {
 
     fn future_iso(secs: i64) -> String {
         (chrono::Utc::now() + chrono::Duration::seconds(secs)).to_rfc3339()
+    }
+
+    /// v4.5：写一张全局文风卡（同步测试用）
+    fn write_style(dir: &Path, id: &str, name: &str, updated_at: &str, prose: &str) {
+        let card = StyleCard {
+            id: id.into(),
+            name: name.into(),
+            created_at: updated_at.into(),
+            updated_at: updated_at.into(),
+            prose: prose.into(),
+            ..Default::default()
+        };
+        crate::storage::write_style_library_card(dir, &card).unwrap();
+    }
+
+    fn style_prose(dir: &Path, id: &str) -> String {
+        crate::storage::load_style_library_core(dir, id)
+            .map(|c| c.prose)
+            .unwrap_or_default()
+    }
+
+    fn style_count(dir: &Path) -> usize {
+        crate::storage::list_style_library_core(dir).unwrap().len()
+    }
+
+    fn cfg_at(url: &str, last_sync_at: Option<String>) -> WebdavConfig {
+        WebdavConfig {
+            url: url.to_string(),
+            last_sync_at,
+            ..Default::default()
+        }
     }
 
     /// 端到端：A 上传 → B 下载 → B 修改上传 → A 拉取 → 两端都改产生冲突副本
@@ -1086,6 +1321,59 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    /// v4.5：全局文风库端到端同步（上传 → 下载 → 修改同步 → 冲突留副本）
+    #[tokio::test]
+    async fn test_webdav_sync_styles_roundtrip_and_conflict() {
+        let (url, _store) = start_fake_dav();
+        let base = std::env::temp_dir().join(format!(
+            "nw-webdav-style-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let a = base.join("a");
+        let b = base.join("b");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let id = "sc_syncstyle1";
+
+        write_style(&a, id, "源文风", &future_iso(-3600), "第一版文笔");
+        let r1 = sync_core(&a, &cfg_at(&url, None), None, true)
+            .await
+            .expect("文风卡首次上传");
+        assert_eq!((r1.uploaded, r1.downloaded, r1.conflicts), (1, 0, 0));
+        assert!(r1.errors.is_empty(), "{:?}", r1.errors);
+
+        let r2 = sync_core(&b, &cfg_at(&url, None), None, true)
+            .await
+            .expect("文风卡首次下载");
+        assert_eq!(r2.downloaded, 1, "{:?}", r2.errors);
+        assert_eq!(style_prose(&b, id), "第一版文笔");
+
+        // B 修改后上传
+        write_style(&b, id, "源文风改名", &future_iso(3600), "第二版文笔");
+        let r3 = sync_core(&b, &cfg_at(&url, Some(r2.last_sync_at.clone())), None, true)
+            .await
+            .expect("B 上传文风修改");
+        assert_eq!(r3.uploaded, 1, "{:?}", r3.errors);
+
+        // A 拉取远端更新
+        let r4 = sync_core(&a, &cfg_at(&url, Some(r1.last_sync_at.clone())), None, true)
+            .await
+            .expect("A 拉取文风更新");
+        assert_eq!(r4.downloaded, 1, "{:?}", r4.errors);
+        assert_eq!(style_prose(&a, id), "第二版文笔");
+
+        // 两端都改：A 先同步应保留远端版本为冲突副本
+        write_style(&a, id, "A 改文风", &future_iso(7200), "A 改文笔");
+        let r5 = sync_core(&a, &cfg_at(&url, Some(r4.last_sync_at.clone())), None, true)
+            .await
+            .expect("文风冲突同步");
+        assert_eq!(r5.conflicts, 1, "{:?}", r5.errors);
+        assert_eq!(style_prose(&a, id), "A 改文笔");
+        assert_eq!(style_count(&a), 2, "冲突副本应保留为第二张文风卡");
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn test_normalize_base_rejects_empty_and_non_http() {
         assert!(normalize_base("").is_err());
@@ -1118,9 +1406,20 @@ mod tests {
                 file_name: "books/b1.nwarc".into(),
             },
         );
+        mf.styles.insert(
+            "sc_1".into(),
+            RemoteStyle {
+                id: "sc_1".into(),
+                name: "文风".into(),
+                updated_at: "2026-12-07T00:00:02Z".into(),
+                file_name: "styles/sc_1.json".into(),
+            },
+        );
         let json = serde_json::to_string(&mf).unwrap();
         assert!(json.contains("\"updatedAt\""));
+        assert!(json.contains("\"styles\""));
         let back: RemoteManifest = serde_json::from_str(&json).unwrap();
         assert_eq!(back.books.get("b1").unwrap().title, "书");
+        assert_eq!(back.styles.get("sc_1").unwrap().name, "文风");
     }
 }

@@ -324,6 +324,8 @@ pub struct UsageCtx {
     pub book_id: String,
     pub stage: String,
     pub chapter_idx: Option<u32>,
+    /// v4.7：显式指定记账文件（长书索引不落在 novels/ 下）；None 时按 data_dir + book_id 推导
+    pub usage_file: Option<PathBuf>,
 }
 
 impl UsageCtx {
@@ -333,6 +335,18 @@ impl UsageCtx {
             book_id: book_id.to_string(),
             stage: stage.to_string(),
             chapter_idx,
+            usage_file: None,
+        }
+    }
+
+    /// v4.7：直接指定 usage.json 路径（用于不隶属于任何书籍的全局任务）
+    pub fn at_file(file: PathBuf, stage: &str, chapter_idx: Option<u32>) -> Self {
+        UsageCtx {
+            data_dir: PathBuf::new(),
+            book_id: String::new(),
+            stage: stage.to_string(),
+            chapter_idx,
+            usage_file: Some(file),
         }
     }
 }
@@ -378,7 +392,10 @@ pub fn record_usage_ex(
         return;
     }
     let _g = crate::storage::write_lock();
-    let file = usage_path(&ctx.data_dir, &ctx.book_id);
+    let file = ctx
+        .usage_file
+        .clone()
+        .unwrap_or_else(|| usage_path(&ctx.data_dir, &ctx.book_id));
     if let Some(parent) = file.parent() {
         let _ = fs::create_dir_all(parent);
     }

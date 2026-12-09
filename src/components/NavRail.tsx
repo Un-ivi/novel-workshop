@@ -21,12 +21,13 @@ export const NAV_ITEMS: { key: View; icon: string; label: string; short: string;
   { key: 'world', icon: 'globe', label: '共享世界观', short: '世界', group: 'material' },
   { key: 'knowledge', icon: 'kb', label: '知识库', short: '知识', group: 'material' },
   { key: 'bible', icon: 'scroll', label: '故事圣经', short: '圣经', group: 'material' },
+  { key: 'stylecard', icon: 'stylecard', label: '参考书', short: '参考', group: 'material' },
+  { key: 'refindex', icon: 'search', label: '长书拆解', short: '长书', group: 'material' },
   { key: 'foreshadow', icon: 'link', label: '伏笔登记表', short: '伏笔', group: 'quality' },
   { key: 'characters', icon: 'users', label: '人物状态', short: '人物', group: 'quality' },
   { key: 'storymap', icon: 'map', label: '故事地图', short: '地图', group: 'quality' },
   { key: 'audit', icon: 'shield', label: '成稿体检', short: '体检', group: 'quality' },
   { key: 'analysis', icon: 'search', label: '书籍分析', short: '分析', group: 'quality' },
-  { key: 'stylecard', icon: 'stylecard', label: '拆书风格卡', short: '风格', group: 'quality' },
   { key: 'revision', icon: 'refresh', label: '全书改稿', short: '改稿', group: 'quality' },
   { key: 'stats', icon: 'stats', label: '统计', short: '统计', group: 'system' },
   { key: 'settings', icon: 'settings', label: '设置', short: '设置', core: true, group: 'system' }
@@ -47,7 +48,6 @@ export const BOOK_VIEWS = new Set<View>([
   'storymap',
   'audit',
   'analysis',
-  'stylecard',
   'revision',
   'stats'
 ])

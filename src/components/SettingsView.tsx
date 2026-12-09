@@ -804,7 +804,7 @@ export default function SettingsView() {
         <div className="flex items-center justify-between text-sm">
           <div>
             <span className="font-semibold">小说工坊</span>
-            <span className="ml-2 text-xs text-[var(--dim)]">v{appVersion} · Tauri · 备份管理 · 整书归档 · 共享世界观 · 封面生成</span>
+            <span className="ml-2 text-xs text-[var(--dim)]">v{appVersion} · Tauri · 备份管理 · 整书归档 · 共享世界观 · 参考书库 · 封面生成</span>
           </div>
           <span className="text-xs text-[var(--dim)]">你是导演，AI 是编剧 🎬</span>
         </div>
@@ -1619,8 +1619,8 @@ function WebdavSyncPanel() {
       </h3>
       <p className="mb-4 text-xs leading-relaxed text-[var(--dim)]">
         支持坚果云、Nextcloud、Alist 等 WebDAV 服务，PC 与安卓填同一地址即可同步。
-        每本书以整书归档上传；两端都改过时保留「同步冲突副本」，不会静默丢稿。
-        保存后静置 30 秒会自动上传本地较新的书；完整双向同步在启动、关书或退出时执行。
+        每本书以整书归档上传，共享世界观库与参考书/文风库按条目同步；两端都改过时保留「同步冲突副本」，不会静默丢稿。
+        保存后静置 30 秒会自动上传本地较新的内容；完整双向同步在启动、关书或退出时执行。
       </p>
 
       <div className="space-y-3">

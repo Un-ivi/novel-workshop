@@ -752,7 +752,8 @@ pub struct StyleCardSource {
     pub batches: usize,
 }
 
-/// 风格卡：拆书分析产出（结构 / 钩子 / 人物 / 文笔 / 样章）
+/// 风格卡：拆书分析产出（结构 / 钩子 / 人物 / 文笔 / 样章）；
+/// v4.6 起增强为「参考书」：额外包含剧情主线、人物档案、世界观与结构拆解。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StyleCard {
@@ -762,6 +763,10 @@ pub struct StyleCard {
     pub name: String,
     /// 创建时间 ISO8601
     pub created_at: String,
+    /// v4.5：最后修改时间 ISO8601（保存时刷新；WebDAV 同步用它判定变更；旧卡缺省为空）
+    pub updated_at: String,
+    /// v4.6：资产类型——`style`（仅文风）/ `reference`（完整参考书）；旧卡空串按 style 处理
+    pub kind: String,
     /// 来源元数据
     pub source: StyleCardSource,
     /// 情节结构规律（章节结构、节奏模板）
@@ -774,6 +779,93 @@ pub struct StyleCard {
     pub prose: String,
     /// 范文片段（1-3 段最具代表性原文）
     pub samples: Vec<String>,
+    /// v4.6：剧情主线与关键事件（参考书）
+    pub plot: String,
+    /// v4.6：主要人物档案（身份/目标/性格/弧光/关系）
+    pub character_sheet: String,
+    /// v4.6：世界观与关键设定
+    pub world_setting: String,
+    /// v4.6：全书结构拆解（卷/章骨架、关键节点）
+    pub outline: String,
+}
+
+/* ---------- v4.7 长书拆解：章节索引 + 按需检索 ---------- */
+
+/// 单章索引（chapters.jsonl 一行）：由便宜模型从该章正文压缩而来
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RefChapterIndex {
+    /// 全书扁平章节序号（0 起）
+    pub idx: usize,
+    /// 所属卷名
+    pub volume: String,
+    /// 章节标题
+    pub title: String,
+    /// 本章字数
+    pub words: u64,
+    /// 剧情摘要（150 字内）
+    pub summary: String,
+    /// 出场人物：名字 + 本章身份/关键动作
+    pub characters: Vec<String>,
+    /// 地点 / 势力
+    pub places: Vec<String>,
+    /// 关键事件（按发生顺序）
+    pub events: Vec<String>,
+    /// 章节类型标签（战斗/爽点/转折/日常/伏笔/感情线）
+    pub tags: Vec<String>,
+}
+
+/// 长书索引元信息（data/reference-index/<id>/meta.json）
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RefIndexMeta {
+    /// Rust 生成，`rx_` 前缀
+    pub id: String,
+    /// 书名（默认取文件名）
+    pub title: String,
+    /// 来源 txt/md 路径（续跑与去重依据）
+    pub source_path: String,
+    /// 全书总字数
+    pub source_chars: u64,
+    /// 识别到的总章数
+    pub total_chapters: usize,
+    /// 已完成索引的章数
+    pub indexed_chapters: usize,
+    /// indexing / ready / stopped
+    pub status: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// 建索引前的预检结果
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RefIndexPreview {
+    pub title: String,
+    pub total_chapters: u64,
+    pub total_words: u64,
+}
+
+/// 检索命中：命中的章节 + 回读的原文片段
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RefSearchHit {
+    pub idx: usize,
+    pub volume: String,
+    pub title: String,
+    /// 本地打分（字二元组命中加权）
+    pub score: f64,
+    /// 原文片段（命中词前后截取）
+    pub snippet: String,
+}
+
+/// 检索问答结果
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RefAskResult {
+    pub answer: String,
+    /// 本轮引用的章节（前端展示，可回读原文）
+    pub hits: Vec<RefSearchHit>,
 }
 
 /// 应用级配置（v2.4）：config.json 由「裸 LlmConfig」升级为
@@ -1468,12 +1560,18 @@ mod tests {
             id: "sc_20260101".into(),
             name: "测试风格".into(),
             created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-02T00:00:00Z".into(),
+            kind: "reference".into(),
             source: StyleCardSource { chars: 8000, batches: 1 },
             structure: "三幕结构".into(),
             hooks: "章末悬念".into(),
             characters: "以对话立人".into(),
             prose: "短句为主".into(),
             samples: vec!["样章一".into()],
+            plot: "少年出山".into(),
+            character_sheet: "主角：林川".into(),
+            world_setting: "灵气复苏".into(),
+            outline: "卷一立身".into(),
         };
         let v: serde_json::Value = serde_json::to_value(&card).unwrap();
         assert_eq!(v["id"], "sc_20260101");
@@ -1486,6 +1584,9 @@ mod tests {
         let legacy: StyleCard = serde_json::from_str(r#"{"id":"sc_x","name":"n"}"#).unwrap();
         assert!(legacy.structure.is_empty());
         assert!(legacy.samples.is_empty());
+        assert!(legacy.kind.is_empty());
+        assert!(legacy.plot.is_empty());
+        assert!(legacy.character_sheet.is_empty());
     }
 
     #[test]

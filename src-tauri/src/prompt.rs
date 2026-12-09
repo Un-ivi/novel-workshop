@@ -554,27 +554,111 @@ pub fn style_reduce_prompt(book_title: &str, parts: &[serde_json::Value]) -> (St
     (system, user, 2000)
 }
 
+/// v4.6：参考书批次提取 prompt——在文风之外同时提取结构、剧情、人物档案、世界观。
+pub fn reference_batch_prompt(
+    book_title: &str,
+    idx: usize,
+    total: usize,
+    batch: &str,
+) -> (String, String, u32) {
+    let system = "你是资深小说编辑，正在对一本参考书做深度拆解。从给定正文片段中同时提取写作风格与可借鉴的参考信息，只输出一个 JSON 对象，禁止任何其他文字或代码块标记：\
+{\"structure\":\"本片段的结构与节奏手法（80-150字）\",\"hooks\":\"钩子与悬念手法（60-120字）\",\"characters\":\"人物塑造手法（60-120字）\",\"prose\":\"文笔特征（60-120字）\",\"plot\":\"本片段发生的剧情事件与推进（80-150字）\",\"characterSheet\":\"出现的主要人物：姓名/身份/目标/性格/关系（80-150字）\",\"worldSetting\":\"本片段体现的世界观与关键设定（60-120字）\",\"outline\":\"本片段在全书结构中的位置与关键节点（60-120字）\",\"samples\":[\"代表性原文片段1\",\"片段2（各50-120字，可直接摘抄）\"]}"
+        .to_string();
+    let user = format!(
+        "参考书《{book_title}》。以下是正文片段（第 {idx}/{total} 批）：\n\n{}",
+        batch.chars().take(8000).collect::<String>()
+    );
+    (system, user, 2200)
+}
+
+/// v4.6：参考书归并 prompt——把各批纪要合并为完整参考书（保留关键人物、事件与结构节点）。
+pub fn reference_reduce_prompt(book_title: &str, parts: &[serde_json::Value]) -> (String, String, u32) {
+    let per: Vec<String> = parts
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            format!(
+                "批次{}：结构={}; 钩子={}; 人物手法={}; 文笔={}; 剧情={}; 人物档案={}; 世界观={}; 结构节点={}; 样章={}",
+                i + 1,
+                v["structure"].as_str().unwrap_or(""),
+                v["hooks"].as_str().unwrap_or(""),
+                v["characters"].as_str().unwrap_or(""),
+                v["prose"].as_str().unwrap_or(""),
+                v["plot"].as_str().unwrap_or(""),
+                v["characterSheet"].as_str().unwrap_or(""),
+                v["worldSetting"].as_str().unwrap_or(""),
+                v["outline"].as_str().unwrap_or(""),
+                v["samples"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" / "))
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    let system = "你是资深小说编辑。以下是同一本参考书各批次的拆解纪要，请合并为一份完整参考书。要求：保留关键人物、核心事件与结构节点；同一人物/设定合并去重，信息冲突时取更具体者；只输出一个 JSON 对象，禁止任何其他文字：\
+{\"structure\":\"全书结构与节奏手法总述（150-250字）\",\"hooks\":\"钩子与悬念手法总述（100-200字）\",\"characters\":\"人物塑造手法总述（100-200字）\",\"prose\":\"文笔风格总述（100-200字）\",\"plot\":\"剧情主线与关键事件（200-350字）\",\"characterSheet\":\"主要人物档案：姓名/身份/目标/性格/弧光/关系（200-350字）\",\"worldSetting\":\"世界观与关键设定（150-250字）\",\"outline\":\"全书结构拆解：卷/章骨架与关键节点（150-300字）\",\"samples\":[\"代表性原文片段1\",\"片段2\",\"片段3（各50-150字）\"]}"
+        .to_string();
+    let user = format!("参考书《{book_title}》。各批次拆解纪要：\n\n{}", per.join("\n"));
+    (system, user, 4000)
+}
+
 /// 风格卡注入块（Draft 阶段）：结构 + 文笔 + 样章，约 800 token 以内。
+/// v4.6：参考书额外注入结构拆解/剧情/人物档案/世界观（各字段硬截断，总长约 1500 token）。
 /// 卡片缺省字段自动跳过；空卡片返回空串（不产生无效注入）。
 pub fn stylecard_inject_block(card: &crate::types::StyleCard) -> String {
+    let is_reference = card.kind == "reference"
+        || !card.plot.trim().is_empty()
+        || !card.character_sheet.trim().is_empty()
+        || !card.world_setting.trim().is_empty()
+        || !card.outline.trim().is_empty();
+    let cut = |s: &str, max: usize| s.trim().chars().take(max).collect::<String>();
     let mut lines = Vec::new();
-    lines.push("【风格卡：模仿以下写作风格】".to_string());
+    lines.push(
+        if is_reference {
+            "【参考书：借鉴以下结构/剧情/人设，禁止照搬】"
+        } else {
+            "【风格卡：模仿以下写作风格】"
+        }
+        .to_string(),
+    );
     let mut has_any = false;
+    if is_reference {
+        let sections: [(&str, &str, usize); 4] = [
+            ("结构拆解", &card.outline, 240),
+            ("剧情主线", &card.plot, 260),
+            ("主要人物", &card.character_sheet, 260),
+            ("世界观设定", &card.world_setting, 240),
+        ];
+        for (label, value, max) in sections {
+            if !value.trim().is_empty() {
+                lines.push(format!("{label}：{}", cut(value, max)));
+                has_any = true;
+            }
+        }
+    }
     if !card.structure.trim().is_empty() {
-        lines.push(format!("情节结构：{}", card.structure.trim()));
+        lines.push(format!(
+            "情节结构：{}",
+            if is_reference { cut(&card.structure, 300) } else { card.structure.trim().to_string() }
+        ));
         has_any = true;
     }
     if !card.prose.trim().is_empty() {
-        lines.push(format!("文笔风格：{}", card.prose.trim()));
+        lines.push(format!(
+            "文笔风格：{}",
+            if is_reference { cut(&card.prose, 300) } else { card.prose.trim().to_string() }
+        ));
         has_any = true;
     }
     if !card.samples.is_empty() {
+        let take_n = if is_reference { 2 } else { 3 };
+        let max_chars = if is_reference { 150 } else { 200 };
         let samples: Vec<String> = card
             .samples
             .iter()
             .filter(|s| !s.trim().is_empty())
-            .take(3)
-            .map(|s| s.trim().chars().take(200).collect())
+            .take(take_n)
+            .map(|s| s.trim().chars().take(max_chars).collect())
             .collect();
         if !samples.is_empty() {
             lines.push(format!("范文片段（模仿其句式与用词）：\n{}", samples.join("\n———\n")));
@@ -1272,6 +1356,49 @@ mod tests {
     }
 
     /* ----- v2.10：续写拼接 join_tail ----- */
+
+    #[test]
+    fn test_stylecard_inject_style_only_unchanged() {
+        let card = crate::types::StyleCard {
+            structure: "三幕推进".into(),
+            prose: "短句冷峻".into(),
+            samples: vec!["样章一".into(), "样章二".into(), "样章三".into(), "样章四".into()],
+            ..Default::default()
+        };
+        let block = stylecard_inject_block(&card);
+        assert!(block.starts_with("【风格卡：模仿以下写作风格】"), "{block}");
+        assert!(block.contains("情节结构：三幕推进"));
+        assert!(block.contains("文笔风格：短句冷峻"));
+        assert!(block.contains("样章三") && !block.contains("样章四"), "纯文风卡最多 3 段样章");
+        assert!(!block.contains("剧情主线"));
+    }
+
+    #[test]
+    fn test_stylecard_inject_reference_sections_and_caps() {
+        let long = "字".repeat(1000);
+        let card = crate::types::StyleCard {
+            kind: "reference".into(),
+            outline: long.clone(),
+            plot: long.clone(),
+            character_sheet: long.clone(),
+            world_setting: long.clone(),
+            structure: long.clone(),
+            prose: long.clone(),
+            samples: vec![long.clone(), long.clone(), long.clone()],
+            ..Default::default()
+        };
+        let block = stylecard_inject_block(&card);
+        assert!(block.starts_with("【参考书：借鉴以下结构/剧情/人设，禁止照搬】"), "{block}");
+        for label in ["结构拆解：", "剧情主线：", "主要人物：", "世界观设定：", "情节结构：", "文笔风格："] {
+            assert!(block.contains(label), "缺少 {label}");
+        }
+        // 四个参考区块各截断 240/260 字；样章 2 段 ×150 字
+        assert!(block.chars().count() < 2600, "参考书注入块过长：{}", block.chars().count());
+        let cut240: String = long.chars().take(240).collect();
+        let cut150: String = long.chars().take(150).collect();
+        assert!(block.matches(&cut240).count() >= 2, "参考区块应按上限截断");
+        assert!(block.matches(&cut150).count() >= 2, "样章应截断到 150 字且最多 2 段");
+    }
 
     #[test]
     fn test_join_tail_cases() {
