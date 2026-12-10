@@ -61,8 +61,8 @@ pub fn overdue_debt_text(story: &Story, current_order: u32) -> String {
 
 /// 解析 LLM 输出的伏笔清单并登记（默认"待确认入账"）
 fn build_items(raw: &serde_json::Value, plant_chapter: u32, auto: bool) -> Vec<ForeshadowItem> {
-    let empty = vec![];
-    let list = raw["foreshadows"].as_array().unwrap_or(&empty);
+    // v4.7.11：兼容模型直接输出根数组，或包在 foreshadows/items 里
+    let list = crate::prompt::value_list(raw, &["foreshadows", "items"]);
     list.iter()
         .filter(|f| f["title"].as_str().map(|t| !t.trim().is_empty()).unwrap_or(false))
         .map(|f| {

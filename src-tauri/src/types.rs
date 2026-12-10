@@ -1312,6 +1312,8 @@ pub struct InterviewQuestion {
 pub struct InterviewResult {
     pub questions: Vec<InterviewQuestion>,
     pub fallback_used: bool,
+    /// v4.7.11：降级原因（未配置/接口报错/解析失败），用于前端提示，不再让用户猜
+    pub fallback_reason: Option<String>,
 }
 
 /// 蓝图设定卡草案（成书映射为 SettingCard；主角卡由 Rust 在映射时标记 alwaysInject）

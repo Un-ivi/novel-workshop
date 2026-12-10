@@ -336,7 +336,10 @@ export default function InspireView() {
       setDraft(next)
       setStep('interview')
       void saveInspireDraft(next).then(syncSavedId)
-      if (r.fallbackUsed) setNotice('本次生成遇到点小状况，已切换为通用问题，直接作答即可')
+      if (r.fallbackUsed) {
+        const why = (r.fallbackReason ?? '模型未返回可用问题').slice(0, 120)
+        setNotice(`本次生成遇到点小状况（${why}），已切换为通用问题，直接作答即可`)
+      }
     } catch (e) {
       setNotice(aborted(e) ? '已取消，可随时重新开始' : '问题生成失败，请检查设置页的 AI 配置后重试')
     } finally {

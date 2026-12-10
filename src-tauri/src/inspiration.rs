@@ -274,18 +274,28 @@ fn str_array(v: &Value, key: &str) -> Vec<String> {
 }
 
 /// 解析访谈问题数组（questions 为空/缺字段返回 None → 触发重试/降级）
+/// v4.7.11：GLM 等模型常直接输出根数组而非 {"questions":[...]}，两种都接受；
+/// 同时兼容 text/question/title 三种题干字段名。
 fn parse_questions(v: &Value) -> Option<Vec<InterviewQuestion>> {
-    let arr = v["questions"].as_array()?;
+    let arr = v["questions"]
+        .as_array()
+        .or_else(|| v.as_array())
+        .or_else(|| v["data"].as_array())?;
     let qs: Vec<InterviewQuestion> = arr
         .iter()
-        .filter(|it| it["text"].as_str().map(|s| !s.trim().is_empty()).unwrap_or(false))
-        .map(|it| InterviewQuestion {
-            id: uuid::Uuid::new_v4().to_string(),
-            text: str_field(it, "text"),
-            kind: str_field(it, "kind"),
-            options: str_array(it, "options"),
-            required: it["required"].as_bool().unwrap_or(false),
-            dimension: str_field(it, "dimension"),
+        .filter_map(|it| {
+            let text = ["text", "question", "title"]
+                .iter()
+                .find_map(|k| it[k].as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())?;
+            Some(InterviewQuestion {
+                id: uuid::Uuid::new_v4().to_string(),
+                text,
+                kind: str_field(it, "kind"),
+                options: str_array(it, "options"),
+                required: it["required"].as_bool().unwrap_or(false),
+                dimension: str_field(it, "dimension"),
+            })
         })
         .collect();
     (!qs.is_empty()).then_some(qs)
@@ -1242,6 +1252,15 @@ fn truncate(s: &str, n: usize) -> String {
 /// call_with_retry 已由 call_and_parse（含语义校验回调）取代；各区统一走「解析→重试 1 次→降级」
 
 /// 调用并解析（解析失败也重试 1 次；valid 为语义校验回调，不通过同样重试）；仍失败返回 None
+/// 限流/网关/超时类错误：值得退避后重试；纯解析失败则立即重试
+fn retryable_llm_error(e: &str) -> bool {
+    e.contains("HTTP 429")
+        || e.contains("HTTP 5")
+        || e.contains("访问量过大")
+        || e.to_lowercase().contains("timeout")
+        || e.to_lowercase().contains("timed out")
+}
+
 async fn call_and_parse(
     config: &crate::types::LlmConfig,
     system: &str,
@@ -1251,22 +1270,73 @@ async fn call_and_parse(
     usage: &llm::UsageCtx,
     valid: impl Fn(&Value) -> bool,
 ) -> Option<Value> {
-    for _ in 0..2 {
+    // v4.7.11：免费模型高峰期常 429，重试 2 次并退避 2s/4s
+    const ATTEMPTS: usize = 3;
+    for attempt in 0..ATTEMPTS {
         if token.is_cancelled() {
             return None;
         }
-        if let Ok(out) = llm::call_model(config, system, user, max_tokens, Some(token), Some(usage)).await {
-            if out.trim() == "STOPPED" {
-                return None;
+        let mut backoff = 0u64;
+        match llm::call_model(config, system, user, max_tokens, Some(token), Some(usage)).await {
+            Ok(out) => {
+                if out.trim() == "STOPPED" {
+                    return None;
+                }
+                if let Some(v) = prompt::parse_llm_json(&out) {
+                    if valid(&v) {
+                        return Some(v);
+                    }
+                }
             }
-            if let Some(v) = prompt::parse_llm_json(&out) {
-                if valid(&v) {
-                    return Some(v);
+            Err(e) => {
+                if retryable_llm_error(&e) {
+                    backoff = 2u64 << attempt;
                 }
             }
         }
+        if attempt + 1 < ATTEMPTS && backoff > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+        }
     }
     None
+}
+
+/// v4.7.11：与 call_and_parse 同逻辑，但把最后一次失败原因带出来（仅访谈用，便于前端提示）
+async fn call_and_parse_diag(
+    config: &crate::types::LlmConfig,
+    system: &str,
+    user: &str,
+    max_tokens: u32,
+    token: &CancellationToken,
+    usage: &llm::UsageCtx,
+) -> (Option<Value>, Option<String>) {
+    // v4.7.11：与 call_and_parse 同款退避（免费模型 429 居多）
+    const ATTEMPTS: usize = 3;
+    let mut last: Option<String> = None;
+    for attempt in 0..ATTEMPTS {
+        if token.is_cancelled() {
+            return (None, Some("STOPPED".into()));
+        }
+        let mut backoff = 0u64;
+        match llm::call_model(config, system, user, max_tokens, Some(token), Some(usage)).await {
+            Ok(out) if out.trim() == "STOPPED" => return (None, Some("STOPPED".into())),
+            Ok(out) => match prompt::parse_llm_json(&out) {
+                Some(v) => return (Some(v), None),
+                None => last = Some("模型返回内容不是合法 JSON".into()),
+            },
+            Err(e) if e == "STOPPED" => return (None, Some("STOPPED".into())),
+            Err(e) => {
+                if retryable_llm_error(&e) {
+                    backoff = 2u64 << attempt;
+                }
+                last = Some(e);
+            }
+        }
+        if attempt + 1 < ATTEMPTS && backoff > 0 {
+            tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+        }
+    }
+    (None, last)
 }
 
 /// call_and_parse 失败（None）时的错误语义：取消返回 STOPPED，否则返回业务错误文案
@@ -1305,18 +1375,27 @@ async fn interview_inner(state: &State<'_, AppState>, idea: &str, token: &Cancel
     let config = llm::load_config_file(state).filter(|c| !c.api_key.trim().is_empty());
     let Some(config) = config else {
         // 未配置 AI 服务 → 直接降级保底六问，流程不中断
-        return Ok(InterviewResult { questions: fallback_questions(), fallback_used: true });
+        return Ok(InterviewResult {
+            questions: fallback_questions(),
+            fallback_used: true,
+            fallback_reason: Some("未配置 API Key".into()),
+        });
     };
-    // 解析失败自动重试 1 次（call_and_parse 内置）→ 仍失败降级保底六问
-    let parsed = call_and_parse(&config, &system, &user, 2200, token, &usage, |_| true).await;
+    // 解析失败自动重试 1 次（call_and_parse_diag 内置）→ 仍失败降级保底六问
+    let (parsed, reason) = call_and_parse_diag(&config, &system, &user, 2200, token, &usage).await;
     if token.is_cancelled() {
         return Err("STOPPED".into());
     }
     // BUG-2：以最终问题集是否来自降级判定（JSON 可解析但题目空/无效同样是降级）
     let questions = parsed.as_ref().and_then(|v| parse_questions(v)).map(clamp_questions);
     let fallback_used = questions.is_none();
+    let fallback_reason = if fallback_used {
+        Some(reason.unwrap_or_else(|| "模型未返回可用问题".into()))
+    } else {
+        None
+    };
     let questions = questions.unwrap_or_else(fallback_questions);
-    Ok(InterviewResult { questions, fallback_used })
+    Ok(InterviewResult { questions, fallback_used, fallback_reason })
 }
 
 /* ---------- 蓝图生成命令（分区 + 分批，每区落盘 + 进度事件，可取消保留已完成区） ---------- */
@@ -3076,6 +3155,14 @@ mod tests {
         assert!(parse_questions(&empty).is_none());
         let nokey: Value = serde_json::from_str("not json at all").ok().unwrap_or(Value::Null);
         assert!(parse_questions(&nokey).is_none());
+        // v4.7.11：GLM 根数组 + question 字段名同样可解析
+        let root: Value = serde_json::from_str(
+            r#"[{"question":"主角是谁？","kind":"text","options":[],"required":true,"dimension":"protagonist"}]"#,
+        )
+        .unwrap();
+        let qs = parse_questions(&root).unwrap();
+        assert_eq!(qs.len(), 1);
+        assert_eq!(qs[0].text, "主角是谁？");
     }
 
     #[test]

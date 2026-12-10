@@ -1395,6 +1395,8 @@ export interface InterviewQuestion {
 export interface InterviewResult {
   questions: InterviewQuestion[]
   fallbackUsed: boolean
+  /** v4.7.11：降级原因（未配置 / 接口报错 / 解析失败），仅提示用 */
+  fallbackReason?: string
 }
 
 /** 蓝图设定卡草案（成书映射为 SettingCard） */

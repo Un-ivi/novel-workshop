@@ -9,7 +9,7 @@ import type { AiMode, ArchiveCheckResult, ArchiveProgressEvent, LlmConfig, PerfR
 const PROVIDERS = [
   { key: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', desc: '性价比高，中文创作能力强' },
   { key: 'kimi', name: 'Kimi · 月之暗面', baseUrl: 'https://api.moonshot.cn/v1', model: 'moonshot-v1-32k', desc: '超长上下文，适合整卷喂入' },
-  { key: 'glm', name: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.7-flash', desc: 'glm-4.7-flash 永久免费，国内访问快' },
+  { key: 'glm', name: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.7-flash', desc: 'glm-4.7-flash 免费，高峰期可能限流' },
   { key: 'qwen', name: '通义千问', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen-plus', desc: '阿里系，生态齐全' },
   { key: 'custom', name: '自定义', baseUrl: '', model: '', desc: '任意 OpenAI 兼容接口' }
 ]

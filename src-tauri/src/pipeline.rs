@@ -250,10 +250,10 @@ async fn run_inner(
             let usage = llm::UsageCtx::new(&dir, book_id, STAGE_PLAN, Some(order as u32));
             let out = llm::call_model(&config, &system, &user, max_tokens, Some(token), Some(&usage)).await?;
             if let Some(v) = prompt::parse_llm_json(&out) {
-                let beats: Vec<String> = v["beats"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|b| b.as_str().map(|s| s.to_string())).collect())
-                    .unwrap_or_default();
+                let beats: Vec<String> = prompt::value_list(&v, &["beats", "items"])
+                    .iter()
+                    .filter_map(|b| b.as_str().map(|s| s.to_string()))
+                    .collect();
                 if !beats.is_empty() {
                     beats_text = beats.iter().enumerate().map(|(i, b)| format!("{}. {}", i + 1, b)).collect::<Vec<_>>().join("\n");
                 }
@@ -373,24 +373,20 @@ async fn run_inner(
             match prompt::parse_llm_json(&out) {
                 Some(v) => {
                     report.verdict = v["verdict"].as_str().unwrap_or("fix").to_string();
-                    report.issues = v["issues"]
-                        .as_array()
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|it| {
-                                    let desc = it["desc"].as_str()?.trim().to_string();
-                                    if desc.is_empty() {
-                                        return None;
-                                    }
-                                    Some(CritiqueIssue {
-                                        kind: it["kind"].as_str().unwrap_or("其他").to_string(),
-                                        severity: it["severity"].as_str().unwrap_or("mid").to_string(),
-                                        desc,
-                                    })
-                                })
-                                .collect()
+                    report.issues = prompt::value_list(&v, &["issues", "items"])
+                        .iter()
+                        .filter_map(|it| {
+                            let desc = it["desc"].as_str()?.trim().to_string();
+                            if desc.is_empty() {
+                                return None;
+                            }
+                            Some(CritiqueIssue {
+                                kind: it["kind"].as_str().unwrap_or("其他").to_string(),
+                                severity: it["severity"].as_str().unwrap_or("mid").to_string(),
+                                desc,
+                            })
                         })
-                        .unwrap_or_default();
+                        .collect();
                 }
                 // v2.9.8：审稿输出解析失败（多半被截断）不能再当"pass"——那等于把"审不了"当成"没问题"，
                 // 整轮修订被跳过。保留初稿并明确告知
@@ -432,21 +428,17 @@ async fn run_inner(
                     let out = llm::call_model(&editor_config, &system, &user, max_tokens, Some(token), Some(&usage)).await?;
                     if let Some(v) = prompt::parse_llm_json(&out) {
                         report.verdict = v["verdict"].as_str().unwrap_or("pass").to_string();
-                        report.issues = v["issues"]
-                            .as_array()
-                            .map(|a| {
-                                a.iter()
-                                    .filter_map(|it| {
-                                        let desc = it["desc"].as_str()?.trim().to_string();
-                                        (!desc.is_empty()).then(|| CritiqueIssue {
-                                            kind: it["kind"].as_str().unwrap_or("其他").to_string(),
-                                            severity: it["severity"].as_str().unwrap_or("mid").to_string(),
-                                            desc,
-                                        })
-                                    })
-                                    .collect()
+                        report.issues = prompt::value_list(&v, &["issues", "items"])
+                            .iter()
+                            .filter_map(|it| {
+                                let desc = it["desc"].as_str()?.trim().to_string();
+                                (!desc.is_empty()).then(|| CritiqueIssue {
+                                    kind: it["kind"].as_str().unwrap_or("其他").to_string(),
+                                    severity: it["severity"].as_str().unwrap_or("mid").to_string(),
+                                    desc,
+                                })
                             })
-                            .unwrap_or_default();
+                            .collect();
                         if report.verdict == "pass" || report.issues.is_empty() {
                             break;
                         }
@@ -469,16 +461,12 @@ async fn run_inner(
             let usage = llm::UsageCtx::new(&dir, book_id, "hook", Some(order as u32));
             if let Ok(out) = llm::call_model(&drafter_config, &system, &user, max_tokens, Some(token), Some(&usage)).await {
                 if let Some(v) = prompt::parse_llm_json(&out) {
-                    hooks = v["hooks"]
-                        .as_array()
-                        .map(|a| {
-                            a.iter()
-                                .filter_map(|h| h.as_str().map(|s| s.trim().to_string()))
-                                .filter(|s| !s.is_empty())
-                                .take(3)
-                                .collect()
-                        })
-                        .unwrap_or_default();
+                    hooks = prompt::value_list(&v, &["hooks", "items"])
+                        .iter()
+                        .filter_map(|h| h.as_str().map(|s| s.trim().to_string()))
+                        .filter(|s| !s.is_empty())
+                        .take(3)
+                        .collect();
                 }
             }
             if !hooks.is_empty() {

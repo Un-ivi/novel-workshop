@@ -1,8 +1,8 @@
 {
   "name": "novel-workshop-tauri",
   "private": true,
-  "version": "4.7.10",
-  "description": "小说工坊 v4.7.10 — Tauri 2.x 版",
+  "version": "4.7.11",
+  "description": "小说工坊 v4.7.11 — Tauri 2.x 版",
   "type": "module",
   "scripts": {
     "dev": "vite",

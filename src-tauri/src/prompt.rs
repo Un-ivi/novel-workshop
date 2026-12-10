@@ -6,9 +6,9 @@ use crate::types::{AiRequest, CritiqueReport, OutlineItem, Story};
 
 /* ---------- JSON 容错解析：剥 ``` 围栏 → 正则提取首个 {...} → 降级纯文本 ---------- */
 
-/// 剥掉 ```json ... ``` 围栏
+/// 剥掉 ```json ... ``` 围栏（同时去掉可能存在的 UTF-8 BOM）
 pub fn strip_fence(text: &str) -> String {
-    let t = text.trim();
+    let t = text.trim().trim_start_matches('\u{feff}').trim();
     if t.starts_with("```") {
         let inner = t.trim_start_matches('`');
         // 去掉语言标记行（json / JSON）
@@ -54,18 +54,90 @@ fn extract_balanced(text: &str, open: char, close: char) -> Option<String> {
     None
 }
 
-/// LLM 输出 JSON 容错解析：直接 parse → 剥围栏 → 提取首个 {...} → None（调用方降级纯文本）
+/// LLM 输出 JSON 容错解析：直接 parse → 剥围栏 → 提取首个平衡块（对象或数组）→ 修尾逗号 → None
+/// v4.7.11：GLM 等模型常把列表直接输出成根数组，旧实现只找 {...} 会丢掉整个数组；
+/// 现在按文本中先出现的定界符决定优先提取对象还是数组，并容忍尾逗号。
 pub fn parse_llm_json(text: &str) -> Option<Value> {
     let t = strip_fence(text);
     if let Ok(v) = serde_json::from_str::<Value>(&t) {
         return Some(v);
     }
-    if let Some(block) = extract_balanced(&t, '{', '}') {
-        if let Ok(v) = serde_json::from_str::<Value>(&block) {
-            return Some(v);
+    let mut candidates: Vec<(char, char)> = Vec::new();
+    match (t.find('{'), t.find('[')) {
+        (Some(o), Some(a)) if a < o => {
+            candidates.push(('[', ']'));
+            candidates.push(('{', '}'));
+        }
+        (Some(_), Some(_)) => {
+            candidates.push(('{', '}'));
+            candidates.push(('[', ']'));
+        }
+        (Some(_), None) => candidates.push(('{', '}')),
+        (None, Some(_)) => candidates.push(('[', ']')),
+        (None, None) => return None,
+    }
+    for (open, close) in candidates {
+        if let Some(block) = extract_balanced(&t, open, close) {
+            if let Ok(v) = serde_json::from_str::<Value>(&block) {
+                return Some(v);
+            }
+            let repaired = repair_trailing_commas(&block);
+            if let Ok(v) = serde_json::from_str::<Value>(&repaired) {
+                return Some(v);
+            }
         }
     }
     None
+}
+
+/// 去掉字符串外的尾逗号（`{"a":1,}` / `[1,2,]`），模型输出的常见小毛病
+fn repair_trailing_commas(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out = String::with_capacity(s.len());
+    let mut in_string = false;
+    let mut escape = false;
+    for (i, &c) in chars.iter().enumerate() {
+        if escape {
+            out.push(c);
+            escape = false;
+            continue;
+        }
+        if c == '\\' && in_string {
+            out.push(c);
+            escape = true;
+            continue;
+        }
+        if c == '"' {
+            in_string = !in_string;
+            out.push(c);
+            continue;
+        }
+        if !in_string && c == ',' {
+            let mut j = i + 1;
+            while j < chars.len() && chars[j].is_whitespace() {
+                j += 1;
+            }
+            if j < chars.len() && (chars[j] == '}' || chars[j] == ']') {
+                continue;
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// 从 LLM JSON 中取列表：根数组直接返回；对象按候选 key 依次找第一个数组。
+/// v4.7.11：治「模型返回裸数组但解析器只认 {"items":[...]}」导致的静默丢失。
+pub fn value_list<'a>(v: &'a Value, keys: &[&str]) -> &'a [Value] {
+    if let Some(a) = v.as_array() {
+        return a;
+    }
+    for k in keys {
+        if let Some(a) = v.get(*k).and_then(Value::as_array) {
+            return a;
+        }
+    }
+    &[]
 }
 
 /// v4.7.4：LLM 字段容错读取——模型常把人物档案/世界观输出成字符串数组或对象，
@@ -998,10 +1070,26 @@ mod tests {
         assert!(parse_llm_json("完全没有任何 JSON 的纯文本").is_none(), "无 JSON 应返回 None 供调用方降级");
         assert!(parse_llm_json("").is_none());
         assert!(parse_llm_json("{不平衡的").is_none());
-        assert!(parse_llm_json("{\"a\":1,}").is_none(), "语法非法且无平衡块可救");
+        assert!(parse_llm_json("{\"a\":1,}").is_some(), "尾逗号应被修复");
         // 围栏未闭合：剥围栏后残留，但提取仍可救出 JSON
         let v = parse_llm_json("```json\n{\"a\":1}").unwrap();
         assert_eq!(v["a"], 1);
+    }
+
+    #[test]
+    fn test_parse_llm_json_root_array_with_prose() {
+        let v = parse_llm_json("好的，结果如下：\n[{\"text\":\"类型？\"},{\"text\":\"主角？\"}]\n以上。").unwrap();
+        assert_eq!(v.as_array().unwrap().len(), 2, "根数组应被完整提取");
+    }
+
+    #[test]
+    fn test_value_list_accepts_root_and_wrappers() {
+        let root: Value = serde_json::from_str("[1,2]").unwrap();
+        assert_eq!(value_list(&root, &["items"]).len(), 2);
+        let wrapped: Value = serde_json::from_str("{\"items\":[1]}").unwrap();
+        assert_eq!(value_list(&wrapped, &["hooks", "items"]).len(), 1);
+        let none: Value = serde_json::from_str("{\"a\":1}").unwrap();
+        assert!(value_list(&none, &["items"]).is_empty());
     }
 
     /* ----- expected_tension：与前端 shared/algorithms.ts 同公式 ----- */

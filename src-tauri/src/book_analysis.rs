@@ -424,7 +424,14 @@ async fn extract_character_sheet(
         return Err("STOPPED".into());
     }
     let v = parse_llm_json(&out).ok_or("人物档案输出无法解析")?;
-    let sheet = field_text(&v, "characterSheet");
+    // v4.7.11：兼容 characterSheet / characters 字段，以及模型直接输出根数组/纯文本
+    let mut sheet = field_text(&v, "characterSheet");
+    if sheet.trim().is_empty() {
+        sheet = field_text(&v, "characters");
+    }
+    if sheet.trim().is_empty() {
+        sheet = value_text(&v);
+    }
     if sheet.trim().is_empty() {
         return Err("模型没有返回人物档案".into());
     }
@@ -588,6 +595,20 @@ async fn style_analyze_inner(
             Err(e) if e == "STOPPED" => return Err(e),
             Err(e) => eprintln!("自动补全人物档案失败：{e}"),
         }
+    }
+    // v4.7.11：模型返回根数组/空壳对象时，stylecard_from_value 会得到一张全空卡；
+    // 直接报错让用户重试，避免把空卡写进参考书库（旧行为会静默保存）
+    let empty = card.structure.trim().is_empty()
+        && card.hooks.trim().is_empty()
+        && card.characters.trim().is_empty()
+        && card.prose.trim().is_empty()
+        && card.samples.is_empty()
+        && card.plot.trim().is_empty()
+        && card.character_sheet.trim().is_empty()
+        && card.world_setting.trim().is_empty()
+        && card.outline.trim().is_empty();
+    if empty {
+        return Err("拆解结果为空：模型没有按 JSON 结构返回内容，请重试或更换模型".into());
     }
     // v4.5：统一落盘全局文风库（未开书也能保存与复用）
     let card = crate::storage::save_style_library_core(&dir, card)?;
