@@ -4,6 +4,7 @@ node_modules/
 # build output
 dist/
 src-tauri/target/
+src-tauri/gen/android/.kotlin/
 
 # 本地应用数据（书稿、配置、缓存，严禁提交）
 data/
