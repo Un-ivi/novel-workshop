@@ -1,6 +1,6 @@
 [package]
 name = "novel-workshop"
-version = "4.7.2"
+version = "4.7.3"
 description = "小说工坊 v4.0 — Tauri 版"
 edition = "2021"
 

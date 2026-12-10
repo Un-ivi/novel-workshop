@@ -229,6 +229,69 @@ async fn reduce_once(
     Err("归并输出无法解析，请重试".to_string())
 }
 
+/// v4.7.3：归并失败时的兜底——把各批次拆解结果直接拼接。
+/// 拆书已经花掉几十批调用，不能因为最后一次归并的 JSON 被截断就整单失败。
+fn merge_parts_fallback(parts: &[serde_json::Value]) -> serde_json::Value {
+    const FIELD_CAP: usize = 3000;
+    fn join_field(parts: &[serde_json::Value], key: &str, cap: usize) -> String {
+        let mut out = String::new();
+        for p in parts {
+            let Some(s) = p[key].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            if !out.is_empty() {
+                out.push_str("\n\n");
+            }
+            out.push_str(s);
+            if out.chars().count() >= cap {
+                return out.chars().take(cap).collect();
+            }
+        }
+        out
+    }
+    let samples: Vec<String> = parts
+        .iter()
+        .flat_map(|p| {
+            p["samples"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect::<Vec<_>>())
+                .unwrap_or_default()
+        })
+        .take(3)
+        .collect();
+    serde_json::json!({
+        "structure": join_field(parts, "structure", FIELD_CAP),
+        "hooks": join_field(parts, "hooks", FIELD_CAP),
+        "characters": join_field(parts, "characters", FIELD_CAP),
+        "prose": join_field(parts, "prose", FIELD_CAP),
+        "plot": join_field(parts, "plot", FIELD_CAP),
+        "characterSheet": join_field(parts, "characterSheet", FIELD_CAP),
+        "worldSetting": join_field(parts, "worldSetting", FIELD_CAP),
+        "outline": join_field(parts, "outline", FIELD_CAP),
+        "samples": samples,
+    })
+}
+
+/// 一次归并；解析失败时退化为批次拼接（STOPPED 仍向上传播）
+async fn reduce_or_merge(
+    config: &LlmConfig,
+    dir: &std::path::Path,
+    book_id: &str,
+    title: &str,
+    parts: &[serde_json::Value],
+    mode: AnalyzeMode,
+    token: &CancellationToken,
+) -> Result<serde_json::Value, String> {
+    match reduce_once(config, dir, book_id, title, parts, mode, token).await {
+        Ok(v) => Ok(v),
+        Err(e) if e == "STOPPED" => Err(e),
+        Err(e) => {
+            eprintln!("归并失败，改用批次拼接兜底：{e}");
+            Ok(merge_parts_fallback(parts))
+        }
+    }
+}
+
 /// 拆书分析：map-reduce 产出文风卡/参考书并落盘全局库（有书时自动设为该书挂载卡）。
 /// `mode` 缺省为 style；`reference` 会额外提炼结构拆解/剧情主线/人物档案/世界观。
 #[tauri::command]
@@ -330,7 +393,7 @@ async fn style_analyze_inner(
     let value = if parts.len() == 1 {
         parts.remove(0)
     } else if parts.len() <= REDUCE_FAN_IN {
-        reduce_once(&config, &dir, book_id, &title, &parts, mode, token).await?
+        reduce_or_merge(&config, &dir, book_id, &title, &parts, mode, token).await?
     } else {
         let groups = reduce_groups(parts, REDUCE_FAN_IN);
         let mut intermediates: Vec<serde_json::Value> = Vec::new();
@@ -338,11 +401,11 @@ async fn style_analyze_inner(
             if token.is_cancelled() {
                 return Err("STOPPED".into());
             }
-            let v = reduce_once(&config, &dir, book_id, &title, group, mode, token).await?;
+            let v = reduce_or_merge(&config, &dir, book_id, &title, group, mode, token).await?;
             intermediates.push(v);
             let _ = gi; // 两层归并中第一层进度不单独广播（phase 已标 reduce）
         }
-        reduce_once(&config, &dir, book_id, &title, &intermediates, mode, token).await?
+        reduce_or_merge(&config, &dir, book_id, &title, &intermediates, mode, token).await?
     };
 
     /* ----- 组装 + 落盘全局文风库 + 有书时自动挂载 ----- */
@@ -533,5 +596,22 @@ mod tests {
         assert_eq!(card.character_sheet, "林川：主角/坚韧");
         assert_eq!(card.world_setting, "灵气复苏");
         assert_eq!(card.outline, "卷一立身 卷二争锋");
+    }
+
+    #[test]
+    fn test_merge_parts_fallback_joins_batches() {
+        // 归并 JSON 截断时：各批字段按顺序拼接，样章取前 3 条
+        let parts = vec![
+            serde_json::json!({"structure":"一","plot":"P1","characterSheet":"C1","samples":["s1"]}),
+            serde_json::json!({"structure":"二","plot":"P2","characterSheet":"C2","samples":["s2","s3"]}),
+        ];
+        let v = merge_parts_fallback(&parts);
+        assert_eq!(v["structure"].as_str().unwrap(), "一\n\n二");
+        assert_eq!(v["plot"].as_str().unwrap(), "P1\n\nP2");
+        assert_eq!(v["characterSheet"].as_str().unwrap(), "C1\n\nC2");
+        assert_eq!(v["samples"].as_array().unwrap().len(), 3);
+        // 缺字段不 panic，得到空串
+        let empty = merge_parts_fallback(&[serde_json::json!({})]);
+        assert_eq!(empty["worldSetting"].as_str().unwrap(), "");
     }
 }

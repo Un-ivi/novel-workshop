@@ -599,7 +599,8 @@ pub fn reference_reduce_prompt(book_title: &str, parts: &[serde_json::Value]) ->
 {\"structure\":\"全书结构与节奏手法总述（150-250字）\",\"hooks\":\"钩子与悬念手法总述（100-200字）\",\"characters\":\"人物塑造手法总述（100-200字）\",\"prose\":\"文笔风格总述（100-200字）\",\"plot\":\"剧情主线与关键事件（200-350字）\",\"characterSheet\":\"主要人物档案：姓名/身份/目标/性格/弧光/关系（200-350字）\",\"worldSetting\":\"世界观与关键设定（150-250字）\",\"outline\":\"全书结构拆解：卷/章骨架与关键节点（150-300字）\",\"samples\":[\"代表性原文片段1\",\"片段2\",\"片段3（各50-150字）\"]}"
         .to_string();
     let user = format!("参考书《{book_title}》。各批次拆解纪要：\n\n{}", per.join("\n"));
-    (system, user, 4000)
+    // v4.7.3：4000 token 容易被截断导致 JSON 解析失败，提到 6000
+    (system, user, 6000)
 }
 
 /// 风格卡注入块（Draft 阶段）：结构 + 文笔 + 样章，约 800 token 以内。
