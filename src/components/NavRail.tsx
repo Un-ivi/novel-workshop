@@ -22,6 +22,7 @@ export const NAV_ITEMS: { key: View; icon: string; label: string; short: string;
   { key: 'knowledge', icon: 'kb', label: '知识库', short: '知识', group: 'material' },
   { key: 'bible', icon: 'scroll', label: '故事圣经', short: '圣经', group: 'material' },
   { key: 'stylecard', icon: 'stylecard', label: '参考书', short: '参考', group: 'material' },
+  { key: 'persona', icon: 'users', label: '人设库', short: '人设', group: 'material' },
   { key: 'refindex', icon: 'search', label: '长书拆解', short: '长书', group: 'material' },
   { key: 'foreshadow', icon: 'link', label: '伏笔登记表', short: '伏笔', group: 'quality' },
   { key: 'characters', icon: 'users', label: '人物状态', short: '人物', group: 'quality' },

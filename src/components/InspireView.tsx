@@ -208,9 +208,8 @@ export default function InspireView() {
     return () => window.removeEventListener('keydown', onKey)
   }, [confirmAction, confirmRegen, genBp, genQ, regenRegion, followupRunning, previewRunning, volumeBusy, creating, setView])
 
-  /* v2.9：访谈页挂载时加载资产选区（跨书风格卡 + 共享世界观库） */
+  /* v2.9：进入灵感工作台即加载资产选区（参考书 + 人设 + 共享世界观） */
   useEffect(() => {
-    if (step !== 'interview') return
     let cancelled = false
     void useStore
       .getState()
@@ -225,7 +224,7 @@ export default function InspireView() {
     return () => {
       cancelled = true
     }
-  }, [step])
+  }, [])
 
   /* v3.1：成本预估——步骤切换或字数/卷/章数变化时向后端取一次粗估（纯计算，不触网） */
   const costSig = draft
@@ -963,6 +962,73 @@ export default function InspireView() {
               className={`${fieldCls} mt-5 resize-none leading-relaxed`}
             />
             <div className="mt-1.5 text-right text-[11px] tabular-nums text-[var(--dim)]">{draft.idea.trim().length} 字</div>
+
+            {/* v4.7.8：新建书第一步即可选用独立人设 */}
+            <section className="mt-5 rounded-2xl border border-[var(--border)] bg-[var(--panel)]">
+              <button
+                onClick={() => setAssetsOpen(!assetsOpen)}
+                className="flex w-full items-center justify-between px-5 py-3 text-left"
+              >
+                <span>
+                  <span className="text-sm font-bold">🧑 参考人设</span>
+                  <span className="ml-2 text-[11px] text-[var(--dim)]">
+                    {selectedPersonaIds.length > 0 ? `已选 ${selectedPersonaIds.length} 个` : '可选多个，生成人物卡时参考'}
+                  </span>
+                </span>
+                <span className={`text-xs text-[var(--dim)] transition-transform duration-300 ${assetsOpen ? 'rotate-180' : ''}`}>▼</span>
+              </button>
+              {assetsOpen && (
+                <div className="border-t border-[var(--border)] px-5 py-4">
+                  {personaAssets.length === 0 ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-[11px] text-[var(--dim)]">人设库还是空的，可新建人设卡或从文件导入</p>
+                      <button onClick={() => setView('persona')} className="shrink-0 text-[11px] text-[var(--accent)] underline">
+                        去人设库 →
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-2">
+                        {personaAssets.map((item) => {
+                          const active = selectedPersonaIds.includes(item.card.id)
+                          const preview = (item.card.characterSheet || item.card.characters).replace(/\s+/g, ' ').slice(0, 60)
+                          return (
+                            <button
+                              key={item.card.id}
+                              onClick={() => togglePersona(item.card.id)}
+                              className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all ${
+                                active ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border)] hover:border-[var(--accent)]'
+                              }`}
+                            >
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${
+                                  active ? 'border-[var(--accent)] bg-[var(--accent)] text-white' : 'border-[var(--dim)]'
+                                }`}
+                              >
+                                {active ? '✓' : ''}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className={`block truncate text-xs font-medium ${active ? 'text-[var(--accent)]' : ''}`}>{item.card.name}</span>
+                                <span className="mt-0.5 block truncate text-[11px] text-[var(--dim)]">{preview || '暂无人物档案'}</span>
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      {missingPersonaIds.length > 0 && (
+                        <p className="mt-2 rounded-lg bg-amber-400/10 px-3 py-2 text-[11px] text-amber-500">
+                          {missingPersonaIds.length} 个已选人设已被删除，生成时将自动跳过
+                        </p>
+                      )}
+                      <button onClick={() => setView('persona')} className="mt-2 text-[11px] text-[var(--accent)] underline">
+                        管理人设库 →
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+
             <div className="mt-6 flex items-center justify-between">
               <span className="text-[11px] text-[var(--dim)]">想法会自动留存，随时可以回来改</span>
               <button onClick={() => void startInterview()} disabled={genQ || !draft.idea.trim()} className="btn-grad rounded-xl px-6 py-2.5 text-sm font-semibold text-white disabled:opacity-40">
@@ -1108,7 +1174,12 @@ export default function InspireView() {
                       </p>
                     )}
                     {personaAssets.length === 0 && (
-                      <p className="text-[11px] text-[var(--dim)]">还没有独立人设卡，可在「参考书」页的人设库新建或从参考书提取</p>
+                      <p className="text-[11px] text-[var(--dim)]">
+                        还没有独立人设卡，可在左侧「人设库」页新建、导入，或从参考书提取。
+                        <button onClick={() => setView('persona')} className="ml-1 text-[var(--accent)] underline">
+                          去人设库 →
+                        </button>
+                      </p>
                     )}
                   </div>
 

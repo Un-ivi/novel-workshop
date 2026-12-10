@@ -78,6 +78,7 @@ export type View =
   | 'audit'
   | 'analysis'
   | 'stylecard'
+  | 'persona'
   | 'refindex'
   | 'revision'
   | 'world'

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store'
 import { Icon, ViewHeader } from './Common'
 import type { StyleAnalyzeMode, StyleCard } from '../shared/types'
@@ -31,10 +31,9 @@ export default function StyleAnalyzeView() {
   const renameStylecard = useStore((s) => s.renameStylecard)
   const removeStylecard = useStore((s) => s.removeStylecard)
   const fillStylecardCharacters = useStore((s) => s.fillStylecardCharacters)
-  const saveStylecard = useStore((s) => s.saveStylecard)
   const extractPersona = useStore((s) => s.extractPersona)
+  const setView = useStore((s) => s.setView)
 
-  const [tab, setTab] = useState<'reference' | 'persona'>('reference')
   const [text, setText] = useState('')
   const [mode, setMode] = useState<StyleAnalyzeMode>('reference')
   const [fileMsg, setFileMsg] = useState<string | null>(null)
@@ -42,16 +41,6 @@ export default function StyleAnalyzeView() {
   const [renameDraft, setRenameDraft] = useState('')
   const [fillingId, setFillingId] = useState<string | null>(null)
   const [fillMsg, setFillMsg] = useState<string | null>(null)
-  /* v4.7.7：独立人设库 */
-  const [personaMsg, setPersonaMsg] = useState<string | null>(null)
-  const [creatingPersona, setCreatingPersona] = useState(false)
-  const [newPersonaName, setNewPersonaName] = useState('')
-  const [newPersonaSheet, setNewPersonaSheet] = useState('')
-  const [editingPersonaId, setEditingPersonaId] = useState<string | null>(null)
-  const [personaNameDraft, setPersonaNameDraft] = useState('')
-  const [personaSheetDraft, setPersonaSheetDraft] = useState('')
-  const [confirmingPersonaId, setConfirmingPersonaId] = useState<string | null>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     // v4.5：全局参考书/文风库，无需先打开书
@@ -129,78 +118,15 @@ export default function StyleAnalyzeView() {
     }
   }
 
-  /* v4.7.7：人设库 = kind 为 persona 的卡；参考书列表排除人设卡 */
+  /* 人设卡独立管理；参考书列表排除人设卡 */
   const references = stylecards.filter((c) => c.kind !== 'persona')
-  const personas = stylecards.filter((c) => c.kind === 'persona')
-
-  const createPersona = async () => {
-    if (!newPersonaName.trim()) {
-      setPersonaMsg('请填写人设名称')
-      return
-    }
-    if (!newPersonaSheet.trim()) {
-      setPersonaMsg('请填写人设档案')
-      return
-    }
-    try {
-      const now = new Date().toISOString()
-      await saveStylecard({
-        id: '',
-        name: newPersonaName.trim(),
-        createdAt: now,
-        updatedAt: now,
-        kind: 'persona',
-        source: { chars: newPersonaSheet.trim().length, batches: 0 },
-        structure: '',
-        hooks: '',
-        characters: '',
-        prose: '',
-        samples: [],
-        plot: '',
-        characterSheet: newPersonaSheet.trim(),
-        worldSetting: '',
-        outline: ''
-      })
-      setCreatingPersona(false)
-      setNewPersonaName('')
-      setNewPersonaSheet('')
-      setPersonaMsg('人设卡已创建')
-    } catch (e) {
-      setPersonaMsg(`创建失败：${String(e)}`)
-    }
-  }
-
-  const startEditPersona = (card: StyleCard) => {
-    setEditingPersonaId(card.id)
-    setPersonaNameDraft(card.name)
-    setPersonaSheetDraft(card.characterSheet)
-    setPersonaMsg(null)
-  }
-
-  const saveEditPersona = async () => {
-    if (!editingPersonaId) return
-    if (!personaNameDraft.trim()) {
-      setPersonaMsg('人设名称不能为空')
-      return
-    }
-    const card = stylecards.find((c) => c.id === editingPersonaId)
-    if (!card) return
-    try {
-      await saveStylecard({ ...card, name: personaNameDraft.trim(), characterSheet: personaSheetDraft })
-      setEditingPersonaId(null)
-      setPersonaMsg('人设已保存')
-    } catch (e) {
-      setPersonaMsg(`保存失败：${String(e)}`)
-    }
-  }
 
   const extractFromReference = async (cardId: string) => {
     try {
       await extractPersona(cardId)
-      setPersonaMsg('已提取为独立人设卡，可在「人设库」查看')
-      setTab('persona')
+      setView('persona')
     } catch (e) {
-      setPersonaMsg(`提取失败：${String(e)}`)
+      setFillMsg(`提取失败：${String(e)}`)
     }
   }
 
@@ -208,34 +134,8 @@ export default function StyleAnalyzeView() {
     <div className="mx-auto max-w-4xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader
         title="参考书库"
-        desc="导入参考作品：完整拆解可同时提炼文风、结构拆解、剧情主线、人物档案与世界观；人设可单独提取进人设库，新建书时直接选用"
+        desc="导入参考作品：完整拆解可同时提炼文风、结构拆解、剧情主线、人物档案与世界观；人物档案可提取到独立「人设库」"
       />
-
-      {/* v4.7.7：参考书 / 人设库分栏 */}
-      <div className="mb-6 flex gap-2">
-        {(
-          [
-            { key: 'reference', label: `📚 参考书库（${references.length}）` },
-            { key: 'persona', label: `🧑 人设库（${personas.length}）` }
-          ] as const
-        ).map((t) => (
-          <button
-            key={t.key}
-            onClick={() => setTab(t.key)}
-            className={`rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-              tab === t.key
-                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
-                : 'border-[var(--border)] text-[var(--dim)] hover:border-[var(--accent)]'
-            }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {tab === 'reference' && (
-        <>
-      {/* 输入区 */}
 
       {/* 输入区 */}
       <section className="animate-rise mb-6 rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-6">
@@ -369,7 +269,6 @@ export default function StyleAnalyzeView() {
           </span>
         </h3>
         {fillMsg && <p className="mb-3 text-[11px] text-[var(--accent)]">{fillMsg}</p>}
-        {personaMsg && <p className="mb-3 text-[11px] text-[var(--accent)]">{personaMsg}</p>}
         {references.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-10 text-center text-sm text-[var(--dim)]">
             参考书库还是空的——导入一本喜欢的作品拆解试试
@@ -405,153 +304,6 @@ export default function StyleAnalyzeView() {
           </div>
         )}
       </section>
-        </>
-      )}
-
-      {/* v4.7.7：独立人设库 */}
-      {tab === 'persona' && (
-        <section className="animate-rise mb-16">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-sm font-bold">
-              🧑 人设库（{personas.length}）
-              <span className="text-[11px] font-normal text-[var(--dim)]">
-                新建书时可多选作为人物参考；与参考书相互独立，删改参考书不影响人设
-              </span>
-            </h3>
-            <button
-              onClick={() => {
-                setCreatingPersona(true)
-                setPersonaMsg(null)
-              }}
-              className="rounded-xl border border-[var(--accent)]/50 bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent)] transition-opacity hover:opacity-80"
-            >
-              ＋ 新建人设卡
-            </button>
-          </div>
-          {personaMsg && <p className="mb-3 text-[11px] text-[var(--accent)]">{personaMsg}</p>}
-
-          {creatingPersona && (
-            <div className="mb-4 rounded-2xl border border-[var(--accent)]/40 bg-[var(--panel)] p-4">
-              <p className="mb-2 text-xs font-bold text-[var(--accent)]">新人设卡</p>
-              <input
-                autoFocus
-                value={newPersonaName}
-                onChange={(e) => setNewPersonaName(e.target.value)}
-                placeholder="人设名称，如：隐忍复仇的落难贵女"
-                className="mb-2 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
-              />
-              <textarea
-                value={newPersonaSheet}
-                onChange={(e) => setNewPersonaSheet(e.target.value)}
-                rows={7}
-                placeholder="填写人设档案：姓名 | 身份/阵营 | 核心目标 | 性格 | 人物关系 | 成长弧光（每行一个人物）"
-                className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-sm leading-relaxed outline-none focus:border-[var(--accent)]"
-              />
-              <div className="mt-2 flex items-center gap-2">
-                <button onClick={() => void createPersona()} className="btn-grad rounded-lg px-3 py-1.5 text-xs font-semibold text-white">
-                  保存人设卡
-                </button>
-                <button
-                  onClick={() => {
-                    setCreatingPersona(false)
-                    setNewPersonaName('')
-                    setNewPersonaSheet('')
-                  }}
-                  className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--dim)]"
-                >
-                  取消
-                </button>
-              </div>
-            </div>
-          )}
-
-          {personas.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-10 text-center text-sm text-[var(--dim)]">
-              人设库还是空的——可以新建人设卡，或在参考书详情里「提取为独立人设」
-            </div>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {personas.map((card) => (
-                <article key={card.id} className="rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-5">
-                  <div className="mb-3 flex items-center justify-between gap-2">
-                    <h4 className="truncate text-sm font-bold">{card.name}</h4>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {editingPersonaId !== card.id && (
-                        <button
-                          onClick={() => startEditPersona(card)}
-                          className="rounded-lg px-1.5 py-1 text-xs text-[var(--dim)] transition-colors hover:text-[var(--accent)]"
-                        >
-                          ✏️ 编辑
-                        </button>
-                      )}
-                      {confirmingPersonaId === card.id ? (
-                        <>
-                          <button
-                            onClick={() => {
-                              setConfirmingPersonaId(null)
-                              void removeStylecard(card.id)
-                            }}
-                            className="rounded-lg px-1.5 py-1 text-xs text-red-500"
-                          >
-                            确认删除
-                          </button>
-                          <button
-                            onClick={() => setConfirmingPersonaId(null)}
-                            className="rounded-lg px-1.5 py-1 text-xs text-[var(--dim)]"
-                          >
-                            取消
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          onClick={() => setConfirmingPersonaId(card.id)}
-                          className="rounded-lg px-1.5 py-1 text-xs text-[var(--dim)] transition-colors hover:text-red-500"
-                        >
-                          🗑
-                        </button>
-                      )}
-                    </div>
-                  </div>
-
-                  {editingPersonaId === card.id ? (
-                    <div className="space-y-2">
-                      <input
-                        value={personaNameDraft}
-                        onChange={(e) => setPersonaNameDraft(e.target.value)}
-                        className="w-full rounded-lg border border-[var(--accent)] bg-[var(--panel2)] px-2.5 py-1.5 text-sm outline-none"
-                      />
-                      <textarea
-                        value={personaSheetDraft}
-                        onChange={(e) => setPersonaSheetDraft(e.target.value)}
-                        rows={8}
-                        className="w-full resize-y rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-2.5 py-1.5 text-xs leading-relaxed outline-none focus:border-[var(--accent)]"
-                      />
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => void saveEditPersona()}
-                          className="rounded-lg bg-[var(--accent-soft)] px-3 py-1.5 text-xs font-semibold text-[var(--accent)]"
-                        >
-                          保存
-                        </button>
-                        <button
-                          onClick={() => setEditingPersonaId(null)}
-                          className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--dim)]"
-                        >
-                          取消
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <p className="max-h-56 overflow-y-auto whitespace-pre-wrap text-xs leading-relaxed text-[var(--text)]">
-                      {card.characterSheet || card.characters || '还没有人物档案'}
-                    </p>
-                  )}
-                </article>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
     </div>
   )
 }
