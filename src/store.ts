@@ -40,6 +40,7 @@ import type {
   WorldSummary
 } from './shared/types'
 import { matchCards, matchKnowledge } from './shared/inject'
+import { buildPersonaCard, splitPersonaSheet } from './shared/persona'
 
 /** 编辑器防抖保存间隔（ms） */
 const AUTOSAVE_DELAY = 800
@@ -380,7 +381,7 @@ interface State {
   /** v4.7.7：保存/更新人设卡或参考书（id 为空由后端生成），刷新列表 */
   saveStylecard(card: StyleCard): Promise<StyleCard>
   /** v4.7.7：把参考书的人物档案提取为独立人设卡 */
-  extractPersona(cardId: string): Promise<StyleCard>
+  extractPersona(cardId: string): Promise<StyleCard[]>
   /** 删除风格卡（若已挂载则同时卸载） */
   removeStylecard(cardId: string): Promise<void>
   /* ----- v4.7：长书拆解 ----- */
@@ -1714,31 +1715,18 @@ export const useStore = create<State>()((set, get) => ({
     return saved
   },
 
-  /** v4.7.7：把参考书的人物档案提取为独立人设卡（清空参考书专属字段，避免被当成参考书） */
+  /** v4.7.9：把参考书的人物档案按角色拆成一张张独立人设卡 */
   async extractPersona(cardId) {
     const card = get().stylecards.find((c) => c.id === cardId)
     if (!card) throw new Error('参考书不存在或已删除')
     const sheet = card.characterSheet.trim()
     if (!sheet) throw new Error('该参考书还没有人物档案，请先补全')
-    const now = new Date().toISOString()
-    return get().saveStylecard({
-      ...card,
-      id: '',
-      kind: 'persona',
-      name: `${card.name} · 人设`,
-      source: { ...card.source },
-      structure: '',
-      hooks: '',
-      characters: '',
-      prose: '',
-      samples: [],
-      plot: '',
-      characterSheet: sheet,
-      worldSetting: '',
-      outline: '',
-      createdAt: now,
-      updatedAt: now
-    })
+    const drafts = splitPersonaSheet(sheet)
+    const saved: StyleCard[] = []
+    for (const d of drafts) {
+      saved.push(await get().saveStylecard(buildPersonaCard(d.name, d.sheet)))
+    }
+    return saved
   },
 
   /** 删除风格卡；若正是当前书挂载卡则同时卸载 */

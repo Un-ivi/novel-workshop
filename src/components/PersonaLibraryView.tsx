@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { Icon, ViewHeader } from './Common'
 import type { StyleCard } from '../shared/types'
+import { buildPersonaCard, splitPersonaSheet } from '../shared/persona'
 
 /**
  * v4.7.8：独立人设库。
@@ -11,27 +12,6 @@ import type { StyleCard } from '../shared/types'
 
 /** 导入文件大小上限（字符） */
 const MAX_IMPORT_CHARS = 200000
-
-const newPersonaCard = (name: string, sheet: string): StyleCard => {
-  const now = new Date().toISOString()
-  return {
-    id: '',
-    name,
-    createdAt: now,
-    updatedAt: now,
-    kind: 'persona',
-    source: { chars: sheet.length, batches: 0 },
-    structure: '',
-    hooks: '',
-    characters: '',
-    prose: '',
-    samples: [],
-    plot: '',
-    characterSheet: sheet,
-    worldSetting: '',
-    outline: ''
-  }
-}
 
 /** 从 JSON 条目里取人物档案（兼容常见字段命名） */
 const pickSheet = (item: Record<string, unknown>): string => {
@@ -50,7 +30,6 @@ export default function PersonaLibraryView() {
 
   const [msg, setMsg] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
-  const [newName, setNewName] = useState('')
   const [newSheet, setNewSheet] = useState('')
   const [editingId, setEditingId] = useState<string | null>(null)
   const [nameDraft, setNameDraft] = useState('')
@@ -66,22 +45,38 @@ export default function PersonaLibraryView() {
   const personas = stylecards.filter((c) => c.kind === 'persona')
 
   const create = async () => {
-    if (!newName.trim()) {
-      setMsg('请填写人设名称')
-      return
-    }
-    if (!newSheet.trim()) {
-      setMsg('请填写人设档案')
+    const drafts = splitPersonaSheet(newSheet)
+    if (drafts.length === 0) {
+      setMsg('请填写人设档案（每行一个角色）')
       return
     }
     try {
-      await saveStylecard(newPersonaCard(newName.trim(), newSheet.trim()))
+      for (const d of drafts) {
+        await saveStylecard(buildPersonaCard(d.name, d.sheet))
+      }
       setCreating(false)
-      setNewName('')
       setNewSheet('')
-      setMsg('人设卡已创建')
+      setMsg(drafts.length > 1 ? `已创建 ${drafts.length} 个人设卡` : '人设卡已创建')
     } catch (e) {
       setMsg(`创建失败：${String(e)}`)
+    }
+  }
+
+  /** 把一张包含多个角色的旧人设卡拆成独立卡 */
+  const splitCard = async (card: StyleCard) => {
+    const drafts = splitPersonaSheet(card.characterSheet || card.characters)
+    if (drafts.length <= 1) {
+      setMsg('这张卡只有一个角色，无需拆分')
+      return
+    }
+    try {
+      for (const d of drafts) {
+        await saveStylecard(buildPersonaCard(d.name, d.sheet))
+      }
+      await removeStylecard(card.id)
+      setMsg(`已拆分为 ${drafts.length} 个角色人设卡`)
+    } catch (e) {
+      setMsg(`拆分失败：${String(e)}`)
     }
   }
 
@@ -109,7 +104,7 @@ export default function PersonaLibraryView() {
     }
   }
 
-  /** 导入人设文件：TXT/MD 视为一个人设档案；JSON 支持单条、数组或 { personas: [...] } */
+  /** 导入人设文件：TXT/MD 每行一个角色；JSON 支持单条、数组或 { personas: [...] } */
   const importFile = async () => {
     if (importing) return
     setImporting(true)
@@ -148,15 +143,22 @@ export default function PersonaLibraryView() {
           const obj = item as Record<string, unknown>
           const sheet = pickSheet(obj)
           if (!sheet) continue
-          const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : `${baseName}${count > 0 ? ` ${count + 1}` : ''}`
-          await saveStylecard(newPersonaCard(name, sheet))
-          count++
+          const name = typeof obj.name === 'string' && obj.name.trim() ? obj.name.trim() : `${baseName} ${count + 1}`
+          const drafts = splitPersonaSheet(sheet, name)
+          if (drafts.length === 1) drafts[0].name = name
+          for (const d of drafts) {
+            await saveStylecard(buildPersonaCard(d.name, d.sheet))
+            count++
+          }
         }
         if (count === 0) throw new Error('JSON 中没有找到人物档案字段')
         setMsg(`已导入 ${count} 个人设`)
       } else {
-        await saveStylecard(newPersonaCard(baseName, raw.trim()))
-        setMsg(`已导入人设：${baseName}`)
+        const drafts = splitPersonaSheet(raw, baseName)
+        for (const d of drafts) {
+          await saveStylecard(buildPersonaCard(d.name, d.sheet))
+        }
+        setMsg(`已导入 ${drafts.length} 个人设`)
       }
     } catch (e) {
       setMsg(`导入失败：${String(e)}`)
@@ -169,7 +171,7 @@ export default function PersonaLibraryView() {
     <div className="mx-auto max-w-4xl px-4 py-6 md:px-10 md:py-8">
       <ViewHeader
         title="人设库"
-        desc="独立于参考书的人物资产：新建或导入人设，新建书时多选作为人物参考"
+        desc="独立于参考书的人物资产，每位角色一张卡：可新建、导入或从参考书提取，新建书时多选作为人物参考"
       />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -200,29 +202,22 @@ export default function PersonaLibraryView() {
 
       {creating && (
         <div className="mb-4 rounded-2xl border border-[var(--accent)]/40 bg-[var(--panel)] p-4">
-          <p className="mb-2 text-xs font-bold text-[var(--accent)]">新人设卡</p>
-          <input
-            autoFocus
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="人设名称，如：隐忍复仇的落难贵女"
-            className="mb-2 w-full rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-sm outline-none focus:border-[var(--accent)]"
-          />
+          <p className="mb-2 text-xs font-bold text-[var(--accent)]">新建人设卡（每行一个角色，自动拆成独立卡）</p>
           <textarea
+            autoFocus
             value={newSheet}
             onChange={(e) => setNewSheet(e.target.value)}
             rows={7}
-            placeholder="填写人设档案：姓名 | 身份/阵营 | 核心目标 | 性格 | 人物关系 | 成长弧光（每行一个人物）"
+            placeholder="姓名｜身份/阵营｜核心目标｜性格｜人物关系｜成长弧光&#10;每行一个角色，例如：&#10;孟奇｜主角/正义阵营｜寻找真相｜机智勇敢｜与师兄关系密切｜从懵懂少年成长为一代宗师"
             className="w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-3 py-2 text-sm leading-relaxed outline-none focus:border-[var(--accent)]"
           />
           <div className="mt-2 flex items-center gap-2">
             <button onClick={() => void create()} className="btn-grad rounded-lg px-3 py-1.5 text-xs font-semibold text-white">
-              保存人设卡
+              创建人设卡
             </button>
             <button
               onClick={() => {
                 setCreating(false)
-                setNewName('')
                 setNewSheet('')
               }}
               className="rounded-lg border border-[var(--border)] px-3 py-1.5 text-xs text-[var(--dim)]"
@@ -244,6 +239,15 @@ export default function PersonaLibraryView() {
               <div className="mb-3 flex items-center justify-between gap-2">
                 <h4 className="truncate text-sm font-bold">{card.name}</h4>
                 <div className="flex shrink-0 items-center gap-1">
+                  {editingId !== card.id &&
+                    (card.characterSheet || card.characters).split(/\r?\n/).filter((l) => l.trim()).length > 1 && (
+                      <button
+                        onClick={() => void splitCard(card)}
+                        className="rounded-lg px-1.5 py-1 text-xs text-[var(--dim)] transition-colors hover:text-[var(--accent)]"
+                      >
+                        ✂ 拆分角色
+                      </button>
+                    )}
                   {editingId !== card.id && (
                     <button
                       onClick={() => startEdit(card)}
