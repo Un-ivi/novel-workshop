@@ -1005,7 +1005,7 @@ export default function InspireView() {
               >
                 <span>
                   <span className="text-sm font-bold">沿用参考书 / 世界观</span>
-                  <span className="ml-2.5 text-[11px] text-[var(--dim)]">可复用参考书（含文风/结构/剧情/人设）与共享世界观，成书自动挂接</span>
+                  <span className="ml-2.5 text-[11px] text-[var(--dim)]">可复用参考书（含文风/结构/剧情/人设）与共享世界观；生成人物卡时会参考所选人设，成书自动挂接</span>
                 </span>
                 <span className={`text-xs text-[var(--dim)] transition-transform duration-300 ${assetsOpen ? 'rotate-180' : ''}`}>▼</span>
               </button>

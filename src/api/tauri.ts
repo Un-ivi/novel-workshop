@@ -457,6 +457,8 @@ const api: Api = {
   styleAnalyzeAbort: () => {
     void invoke('style_analyze_abort')
   },
+  stylecardFillCharacters: (cardId) =>
+    invoke<StyleCard>('stylecard_fill_characters', { cardId }),
   onStylecardProgress: (listener) => on<StylecardProgressEvent>('stylecard://progress', listener),
   onStylecardDone: (listener) => on<StylecardDoneEvent>('stylecard://done', listener),
   onStylecardError: (listener) => on<StylecardErrorEvent>('stylecard://error', listener),

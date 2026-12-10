@@ -205,6 +205,7 @@ macro_rules! app_handlers {
             // v2.4：拆书分析（风格卡）
             book_analysis::style_analyze,
             book_analysis::style_analyze_abort,
+            book_analysis::stylecard_fill_characters,
             // v4.7：长书拆解（章节索引 + 按需检索问答）
             reference_index::ref_index_preview,
             reference_index::ref_index_list,

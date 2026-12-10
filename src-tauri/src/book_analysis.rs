@@ -6,14 +6,17 @@
 //!       stylecard://done { taskId, cardId }、stylecard://error { taskId, error }。
 //! 支持中止（CancellationToken）；输入默认硬截断 20 万字，参考书模式 30 万字（前端提示为第一道保险）。
 
+use std::path::Path;
+
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, State};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::llm;
 use crate::prompt::{
-    parse_llm_json, reference_batch_prompt, reference_reduce_prompt, style_batch_prompt,
-    style_reduce_prompt,
+    field_text, parse_llm_json, reference_batch_prompt, reference_reduce_prompt,
+    style_batch_prompt, style_reduce_prompt, value_text,
 };
 use crate::state::AppState;
 use crate::types::{LlmConfig, StyleCard, StyleCardSource};
@@ -129,17 +132,25 @@ pub fn clamp_input(text: &str) -> String {
 }
 
 /// LLM JSON → StyleCard 字段映射（缺省兜底；id/createdAt 由调用方补齐）
-fn stylecard_from_value(v: &serde_json::Value) -> StyleCard {
-    let samples: Vec<String> = v["samples"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(|s| s.trim().to_string()))
-                .filter(|s| !s.is_empty())
-                .take(3)
-                .collect()
-        })
-        .unwrap_or_default();
+fn stylecard_from_value(v: &Value) -> StyleCard {
+    // v4.7.4：模型可能把样章/人物档案输出为数组或对象，统一折叠为文本，避免字段被丢弃
+    let samples: Vec<String> = match v.get("samples") {
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(value_text)
+            .filter(|s| !s.is_empty())
+            .take(3)
+            .collect(),
+        Some(other) => {
+            let s = value_text(other);
+            if s.is_empty() {
+                Vec::new()
+            } else {
+                vec![s]
+            }
+        }
+        None => Vec::new(),
+    };
     StyleCard {
         id: String::new(),
         name: String::new(),
@@ -147,15 +158,15 @@ fn stylecard_from_value(v: &serde_json::Value) -> StyleCard {
         updated_at: chrono::Utc::now().to_rfc3339(),
         kind: String::new(),
         source: StyleCardSource::default(),
-        structure: v["structure"].as_str().unwrap_or("").trim().to_string(),
-        hooks: v["hooks"].as_str().unwrap_or("").trim().to_string(),
-        characters: v["characters"].as_str().unwrap_or("").trim().to_string(),
-        prose: v["prose"].as_str().unwrap_or("").trim().to_string(),
+        structure: field_text(v, "structure"),
+        hooks: field_text(v, "hooks"),
+        characters: field_text(v, "characters"),
+        prose: field_text(v, "prose"),
         samples,
-        plot: v["plot"].as_str().unwrap_or("").trim().to_string(),
-        character_sheet: v["characterSheet"].as_str().unwrap_or("").trim().to_string(),
-        world_setting: v["worldSetting"].as_str().unwrap_or("").trim().to_string(),
-        outline: v["outline"].as_str().unwrap_or("").trim().to_string(),
+        plot: field_text(v, "plot"),
+        character_sheet: field_text(v, "characterSheet"),
+        world_setting: field_text(v, "worldSetting"),
+        outline: field_text(v, "outline"),
     }
 }
 
@@ -231,18 +242,19 @@ async fn reduce_once(
 
 /// v4.7.3：归并失败时的兜底——把各批次拆解结果直接拼接。
 /// 拆书已经花掉几十批调用，不能因为最后一次归并的 JSON 被截断就整单失败。
-fn merge_parts_fallback(parts: &[serde_json::Value]) -> serde_json::Value {
+fn merge_parts_fallback(parts: &[Value]) -> Value {
     const FIELD_CAP: usize = 3000;
-    fn join_field(parts: &[serde_json::Value], key: &str, cap: usize) -> String {
+    fn join_field(parts: &[Value], key: &str, cap: usize) -> String {
         let mut out = String::new();
         for p in parts {
-            let Some(s) = p[key].as_str().map(str::trim).filter(|s| !s.is_empty()) else {
+            let s = field_text(p, key);
+            if s.is_empty() {
                 continue;
-            };
+            }
             if !out.is_empty() {
                 out.push_str("\n\n");
             }
-            out.push_str(s);
+            out.push_str(&s);
             if out.chars().count() >= cap {
                 return out.chars().take(cap).collect();
             }
@@ -251,11 +263,21 @@ fn merge_parts_fallback(parts: &[serde_json::Value]) -> serde_json::Value {
     }
     let samples: Vec<String> = parts
         .iter()
-        .flat_map(|p| {
-            p["samples"]
-                .as_array()
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect::<Vec<_>>())
-                .unwrap_or_default()
+        .flat_map(|p| match p.get("samples") {
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(value_text)
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>(),
+            Some(other) => {
+                let s = value_text(other);
+                if s.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![s]
+                }
+            }
+            None => Vec::new(),
         })
         .take(3)
         .collect();
@@ -290,6 +312,81 @@ async fn reduce_or_merge(
             Ok(merge_parts_fallback(parts))
         }
     }
+}
+
+/* ---------- v4.7.4：人物档案补全 ---------- */
+
+const CHARACTER_SHEET_STAGE: &str = "reference_character";
+
+/// 用卡内已提炼的人物手法/剧情/结构/世界观整理人物档案（不重新读全书）。
+fn character_sheet_prompt(title: &str, card: &StyleCard) -> (String, String, u32) {
+    let system = "你是资深小说编辑。以下是一本参考书已提炼的内容。请整理主要人物档案，供新书借鉴人设。要求：输出 3~8 位最重要的人物，每人一行，格式为「姓名｜身份/阵营｜核心目标｜性格特征｜人物关系｜成长弧光」；字段无法确定的写「未明确」，禁止编造与既有信息冲突的内容。只输出 JSON：{\"characterSheet\":\"人物档案（每行一人）\"}";
+    let user = format!(
+        "参考书《{}》。\n人物塑造手法：{}\n剧情主线：{}\n结构拆解：{}\n世界观设定：{}",
+        title,
+        card.characters.trim(),
+        card.plot.trim(),
+        card.outline.trim(),
+        card.world_setting.trim()
+    );
+    (system.into(), user, 1500)
+}
+
+async fn extract_character_sheet(
+    config: &LlmConfig,
+    dir: &Path,
+    book_id: &str,
+    title: &str,
+    card: &StyleCard,
+    token: &CancellationToken,
+) -> Result<String, String> {
+    if token.is_cancelled() {
+        return Err("STOPPED".into());
+    }
+    if card.characters.trim().is_empty()
+        && card.plot.trim().is_empty()
+        && card.outline.trim().is_empty()
+        && card.world_setting.trim().is_empty()
+    {
+        return Err("没有可用于提炼人物档案的内容".into());
+    }
+    let (system, user, max_tokens) = character_sheet_prompt(title, card);
+    let usage = llm::UsageCtx::new(dir, book_id, CHARACTER_SHEET_STAGE, None);
+    let out = llm::call_model(config, &system, &user, max_tokens, Some(token), Some(&usage)).await?;
+    if token.is_cancelled() {
+        return Err("STOPPED".into());
+    }
+    let v = parse_llm_json(&out).ok_or("人物档案输出无法解析")?;
+    let sheet = field_text(&v, "characterSheet");
+    if sheet.trim().is_empty() {
+        return Err("模型没有返回人物档案".into());
+    }
+    Ok(sheet)
+}
+
+/// v4.7.4：为已有参考书补全人物档案（只补这一项，不重新拆全书）。
+#[tauri::command]
+pub async fn stylecard_fill_characters(
+    state: State<'_, AppState>,
+    card_id: String,
+) -> Result<StyleCard, String> {
+    let dir = state.data_dir();
+    let mut card = crate::storage::load_style_library_core(&dir, &card_id)
+        .ok_or("参考书不存在或已删除")?;
+    if !card.character_sheet.trim().is_empty() {
+        return Ok(card);
+    }
+    crate::llm::budget_guard(&state)?;
+    let config = llm::load_config_file(&state)
+        .filter(|c| !c.api_key.is_empty())
+        .ok_or("未配置 API Key，请先到设置页配置")?;
+    let guard = crate::state::TokenGuard::acquire(
+        &state.stylecard_token,
+        "已有拆书任务在运行中，请先停止或等待完成",
+    )?;
+    let sheet = extract_character_sheet(&config, &dir, "", &card.name, &card, guard.token()).await?;
+    card.character_sheet = sheet;
+    crate::storage::save_style_library_core(&dir, card)
 }
 
 /// 拆书分析：map-reduce 产出文风卡/参考书并落盘全局库（有书时自动设为该书挂载卡）。
@@ -413,6 +510,14 @@ async fn style_analyze_inner(
     card.name = title;
     card.kind = if mode.is_reference() { "reference".into() } else { "style".into() };
     card.source = StyleCardSource { chars, batches: total };
+    // v4.7.4：归并后人物档案仍为空时，用已提炼的剧情/人物手法再补一次，避免空档案
+    if mode.is_reference() && card.character_sheet.trim().is_empty() {
+        match extract_character_sheet(&config, &dir, book_id, &card.name, &card, token).await {
+            Ok(sheet) => card.character_sheet = sheet,
+            Err(e) if e == "STOPPED" => return Err(e),
+            Err(e) => eprintln!("自动补全人物档案失败：{e}"),
+        }
+    }
     // v4.5：统一落盘全局文风库（未开书也能保存与复用）
     let card = crate::storage::save_style_library_core(&dir, card)?;
     if skipped > 0 {
@@ -599,6 +704,20 @@ mod tests {
     }
 
     #[test]
+    fn test_stylecard_from_value_coerces_array_and_object_fields() {
+        // v4.7.4：模型把人物档案输出成数组/对象时，不能再被 as_str() 丢掉
+        let v = serde_json::json!({
+            "characterSheet": ["孟奇：少林弟子，机敏警觉，目标查明身世", "江芷微：侠女，慷慨无私，与孟奇并肩"],
+            "worldSetting": {"时代": "古代武侠", "势力": "少林、玉虚宫"}
+        });
+        let card = stylecard_from_value(&v);
+        assert!(card.character_sheet.contains("孟奇：少林弟子"));
+        assert!(card.character_sheet.contains("江芷微"));
+        assert!(card.character_sheet.contains('\n'), "数组人物应逐行拼接");
+        assert!(card.world_setting.contains("古代武侠") && card.world_setting.contains("势力"));
+    }
+
+    #[test]
     fn test_merge_parts_fallback_joins_batches() {
         // 归并 JSON 截断时：各批字段按顺序拼接，样章取前 3 条
         let parts = vec![
@@ -610,6 +729,9 @@ mod tests {
         assert_eq!(v["plot"].as_str().unwrap(), "P1\n\nP2");
         assert_eq!(v["characterSheet"].as_str().unwrap(), "C1\n\nC2");
         assert_eq!(v["samples"].as_array().unwrap().len(), 3);
+        // v4.7.4：数组字段也能拼接，不再变成空串
+        let arr = merge_parts_fallback(&[serde_json::json!({"characterSheet": ["A：主角", "B：配角"]})]);
+        assert_eq!(arr["characterSheet"].as_str().unwrap(), "A：主角\nB：配角");
         // 缺字段不 panic，得到空串
         let empty = merge_parts_fallback(&[serde_json::json!({})]);
         assert_eq!(empty["worldSetting"].as_str().unwrap(), "");

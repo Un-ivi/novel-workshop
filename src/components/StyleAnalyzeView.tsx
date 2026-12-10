@@ -30,12 +30,15 @@ export default function StyleAnalyzeView() {
   const mountStylecard = useStore((s) => s.mountStylecard)
   const renameStylecard = useStore((s) => s.renameStylecard)
   const removeStylecard = useStore((s) => s.removeStylecard)
+  const fillStylecardCharacters = useStore((s) => s.fillStylecardCharacters)
 
   const [text, setText] = useState('')
   const [mode, setMode] = useState<StyleAnalyzeMode>('reference')
   const [fileMsg, setFileMsg] = useState<string | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState('')
+  const [fillingId, setFillingId] = useState<string | null>(null)
+  const [fillMsg, setFillMsg] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -98,6 +101,20 @@ export default function StyleAnalyzeView() {
     if (renamingId && renameDraft.trim()) await renameStylecard(renamingId, renameDraft)
     setRenamingId(null)
     setRenameDraft('')
+  }
+
+  const fillCharacters = async (cardId: string) => {
+    if (fillingId) return
+    setFillingId(cardId)
+    setFillMsg(null)
+    try {
+      await fillStylecardCharacters(cardId)
+      setFillMsg('人物档案已补全')
+    } catch (e) {
+      setFillMsg(`补全失败：${String(e)}`)
+    } finally {
+      setFillingId(null)
+    }
   }
 
   return (
@@ -238,6 +255,7 @@ export default function StyleAnalyzeView() {
               : '未打开作品时只管理参考书/文风卡，打开书后可挂载'}
           </span>
         </h3>
+        {fillMsg && <p className="mb-3 text-[11px] text-[var(--accent)]">{fillMsg}</p>}
         {stylecards.length === 0 ? (
           <div className="rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel)] p-10 text-center text-sm text-[var(--dim)]">
             参考书库还是空的——导入一本喜欢的作品拆解试试
@@ -265,6 +283,8 @@ export default function StyleAnalyzeView() {
                 onMount={() => void mountStylecard(card.id)}
                 onUnmount={() => void mountStylecard(null)}
                 onDelete={() => void removeStylecard(card.id)}
+                filling={fillingId === card.id}
+                onFillCharacters={() => void fillCharacters(card.id)}
               />
             ))}
           </div>
@@ -290,6 +310,9 @@ interface CardItemProps {
   onMount(): void
   onUnmount(): void
   onDelete(): void
+  /** v4.7.4：人物档案为空时的补全状态 */
+  filling: boolean
+  onFillCharacters(): void
 }
 
 function CardItem({
@@ -304,7 +327,9 @@ function CardItem({
   onRenameCancel,
   onMount,
   onUnmount,
-  onDelete
+  onDelete,
+  filling,
+  onFillCharacters
 }: CardItemProps) {
   const [confirming, setConfirming] = useState(false)
   const isReference =
@@ -403,6 +428,15 @@ function CardItem({
             <Field label="结构拆解" value={card.outline} />
             <Field label="剧情主线" value={card.plot} />
             <Field label="人物档案" value={card.characterSheet} />
+            {!card.characterSheet.trim() && (
+              <button
+                onClick={onFillCharacters}
+                disabled={filling}
+                className="rounded-lg border border-[var(--accent)]/50 bg-[var(--accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent)] transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {filling ? '正在补全人物档案…' : '✨ 一键补全人物档案'}
+              </button>
+            )}
             <Field label="世界观设定" value={card.worldSetting} />
           </div>
         </details>

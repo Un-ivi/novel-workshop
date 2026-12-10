@@ -66,6 +66,8 @@ pub const FOLLOWUP_MAX: usize = 4;
 pub const DRAFT_MAX: usize = 10;
 /// v2.9：资产摘要截断字数（风格卡 structure/prose）
 const ASSET_TRUNC: usize = 400;
+/// v4.7.4：参考书人设注入上限（人物档案/剧情素材）
+const ASSET_CHAR_TRUNC: usize = 800;
 
 /* ---------- 纯函数：字数换算 ---------- */
 
@@ -2332,6 +2334,30 @@ pub fn asset_brief(data_dir: &Path, draft: &InspirationDraft) -> String {
                 truncate(card.structure.trim(), ASSET_TRUNC),
                 truncate(card.prose.trim(), ASSET_TRUNC)
             ));
+            // v4.7.4：参考书人设进入核心设定生成——人物卡按参考书人设重新塑造，而不是照抄
+            let is_reference = card.kind == "reference"
+                || !card.plot.trim().is_empty()
+                || !card.character_sheet.trim().is_empty()
+                || !card.world_setting.trim().is_empty()
+                || !card.outline.trim().is_empty();
+            if is_reference {
+                let profile = if !card.character_sheet.trim().is_empty() {
+                    card.character_sheet.trim().to_string()
+                } else {
+                    // 旧卡人物档案为空时，退化使用已提炼的人物手法与剧情主线
+                    format!(
+                        "人物塑造手法：{}\n剧情主线：{}",
+                        card.characters.trim(),
+                        card.plot.trim()
+                    )
+                };
+                if !profile.trim().is_empty() {
+                    parts.push(format!(
+                        "【参考书人设参考】生成本书的人物卡/角色时，请借鉴以下人物档案中的身份定位、核心目标、性格特征、人物关系与成长弧光：\n{}\n要求：按本书题材重新命名与改写，禁止照搬人名与原文；主角仍须与访谈答案一致。",
+                        truncate(profile.trim(), ASSET_CHAR_TRUNC)
+                    ));
+                }
+            }
         }
     }
 
@@ -3346,8 +3372,10 @@ mod tests {
         let card = crate::types::StyleCard {
             id: "sc_src1".into(),
             name: "拆书卡一".into(),
+            kind: "reference".into(),
             structure: "三幕加双线".repeat(50),
             prose: "短句白描".into(),
+            character_sheet: "林川｜主角｜复仇与护住家人｜坚韧多疑｜与师父决裂".into(),
             ..Default::default()
         };
         let saved = storage::save_stylecard_core(dir, book, card).unwrap();
@@ -3372,6 +3400,8 @@ mod tests {
         assert!(brief.contains("东陆世界观"), "含库名");
         assert!(brief.contains("东风城") && brief.contains("夜巡司"), "含条目标题");
         assert!(brief.contains("不要另造重复设定"), "注明已挂接避免重复设定");
+        assert!(brief.contains("参考书人设参考"), "参考书人设进入蓝图生成");
+        assert!(brief.contains("林川｜主角") && brief.contains("禁止照搬人名"), "人设参考带防照搬约束");
 
         // 资产被删除 → 静默跳过（摘要为空）
         let draft_missing = InspirationDraft {

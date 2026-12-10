@@ -952,6 +952,8 @@ export interface Api {
   styleAnalyze(bookId: string, text: string, mode?: StyleAnalyzeMode): Promise<void>
   /** 中止当前拆书分析 */
   styleAnalyzeAbort(): void
+  /** v4.7.4：为已有参考书补全人物档案（只补这一项，不重新拆全书） */
+  stylecardFillCharacters(cardId: string): Promise<StyleCard>
   /** stylecard://progress 事件订阅 */
   onStylecardProgress(listener: (e: StylecardProgressEvent) => void): () => void
   /** stylecard://done 事件订阅 */

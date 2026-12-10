@@ -68,6 +68,57 @@ pub fn parse_llm_json(text: &str) -> Option<Value> {
     None
 }
 
+/// v4.7.4：LLM 字段容错读取——模型常把人物档案/世界观输出成字符串数组或对象，
+/// 直接 `as_str()` 会取不到导致整段内容丢失。这里统一折叠为可读文本。
+pub fn field_text(v: &Value, key: &str) -> String {
+    if let Some(found) = v.get(key) {
+        let s = value_text(found);
+        if !s.is_empty() {
+            return s;
+        }
+    }
+    // 兼容模型改写成 snake_case 的情况（characterSheet → character_sheet）
+    let snake: String = key
+        .chars()
+        .fold(String::new(), |mut acc, c| {
+            if c.is_ascii_uppercase() {
+                acc.push('_');
+                acc.push(c.to_ascii_lowercase());
+            } else {
+                acc.push(c);
+            }
+            acc
+        });
+    v.get(&snake).map(value_text).unwrap_or_default()
+}
+
+/// 把任意 JSON 值折叠成文本：字符串原样，数组换行拼接，对象「键：值」拼接。
+pub fn value_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.trim().to_string(),
+        Value::Array(items) => items
+            .iter()
+            .map(value_text)
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n"),
+        Value::Object(map) => map
+            .iter()
+            .map(|(k, val)| {
+                let t = value_text(val);
+                if t.is_empty() {
+                    k.clone()
+                } else {
+                    format!("{k}：{t}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("；"),
+        Value::Null => String::new(),
+        other => other.to_string(),
+    }
+}
+
 /* ---------- 张力曲线 / 节拍器（确定性，与前端同公式） ---------- */
 
 pub const DEFAULT_BEAT_PROFILE: [f64; 4] = [0.3, 0.5, 0.9, 0.6];
@@ -562,7 +613,8 @@ pub fn reference_batch_prompt(
     batch: &str,
 ) -> (String, String, u32) {
     let system = "你是资深小说编辑，正在对一本参考书做深度拆解。从给定正文片段中同时提取写作风格与可借鉴的参考信息，只输出一个 JSON 对象，禁止任何其他文字或代码块标记：\
-{\"structure\":\"本片段的结构与节奏手法（80-150字）\",\"hooks\":\"钩子与悬念手法（60-120字）\",\"characters\":\"人物塑造手法（60-120字）\",\"prose\":\"文笔特征（60-120字）\",\"plot\":\"本片段发生的剧情事件与推进（80-150字）\",\"characterSheet\":\"出现的主要人物：姓名/身份/目标/性格/关系（80-150字）\",\"worldSetting\":\"本片段体现的世界观与关键设定（60-120字）\",\"outline\":\"本片段在全书结构中的位置与关键节点（60-120字）\",\"samples\":[\"代表性原文片段1\",\"片段2（各50-120字，可直接摘抄）\"]}"
+{\"structure\":\"本片段的结构与节奏手法（80-150字）\",\"hooks\":\"钩子与悬念手法（60-120字）\",\"characters\":\"人物塑造手法（60-120字）\",\"prose\":\"文笔特征（60-120字）\",\"plot\":\"本片段发生的剧情事件与推进（80-150字）\",\"characterSheet\":[\"人物1：姓名/身份/目标/性格/关系（30-80字）\",\"人物2：...\"],\"worldSetting\":\"本片段体现的世界观与关键设定（60-120字）\",\"outline\":\"本片段在全书结构中的位置与关键节点（60-120字）\",\"samples\":[\"代表性原文片段1\",\"片段2（各50-120字，可直接摘抄）\"]}\
+。characterSheet 必须逐一列出本片段出场的主要人物（按重要性排序，至少 1 人；片段完全没有人物时输出空数组 []），不得省略该字段。"
         .to_string();
     let user = format!(
         "参考书《{book_title}》。以下是正文片段（第 {idx}/{total} 批）：\n\n{}",
@@ -580,23 +632,21 @@ pub fn reference_reduce_prompt(book_title: &str, parts: &[serde_json::Value]) ->
             format!(
                 "批次{}：结构={}; 钩子={}; 人物手法={}; 文笔={}; 剧情={}; 人物档案={}; 世界观={}; 结构节点={}; 样章={}",
                 i + 1,
-                v["structure"].as_str().unwrap_or(""),
-                v["hooks"].as_str().unwrap_or(""),
-                v["characters"].as_str().unwrap_or(""),
-                v["prose"].as_str().unwrap_or(""),
-                v["plot"].as_str().unwrap_or(""),
-                v["characterSheet"].as_str().unwrap_or(""),
-                v["worldSetting"].as_str().unwrap_or(""),
-                v["outline"].as_str().unwrap_or(""),
-                v["samples"]
-                    .as_array()
-                    .map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(" / "))
-                    .unwrap_or_default(),
+                field_text(v, "structure"),
+                field_text(v, "hooks"),
+                field_text(v, "characters"),
+                field_text(v, "prose"),
+                field_text(v, "plot"),
+                field_text(v, "characterSheet"),
+                field_text(v, "worldSetting"),
+                field_text(v, "outline"),
+                value_text(&v["samples"]),
             )
         })
         .collect();
     let system = "你是资深小说编辑。以下是同一本参考书各批次的拆解纪要，请合并为一份完整参考书。要求：保留关键人物、核心事件与结构节点；同一人物/设定合并去重，信息冲突时取更具体者；只输出一个 JSON 对象，禁止任何其他文字：\
-{\"structure\":\"全书结构与节奏手法总述（150-250字）\",\"hooks\":\"钩子与悬念手法总述（100-200字）\",\"characters\":\"人物塑造手法总述（100-200字）\",\"prose\":\"文笔风格总述（100-200字）\",\"plot\":\"剧情主线与关键事件（200-350字）\",\"characterSheet\":\"主要人物档案：姓名/身份/目标/性格/弧光/关系（200-350字）\",\"worldSetting\":\"世界观与关键设定（150-250字）\",\"outline\":\"全书结构拆解：卷/章骨架与关键节点（150-300字）\",\"samples\":[\"代表性原文片段1\",\"片段2\",\"片段3（各50-150字）\"]}"
+{\"structure\":\"全书结构与节奏手法总述（150-250字）\",\"hooks\":\"钩子与悬念手法总述（100-200字）\",\"characters\":\"人物塑造手法总述（100-200字）\",\"prose\":\"文笔风格总述（100-200字）\",\"plot\":\"剧情主线与关键事件（200-350字）\",\"characterSheet\":\"主要人物档案：每行一位，格式「姓名｜身份/阵营｜核心目标｜性格｜人物关系｜成长弧光」，合计200-400字\",\"worldSetting\":\"世界观与关键设定（150-250字）\",\"outline\":\"全书结构拆解：卷/章骨架与关键节点（150-300字）\",\"samples\":[\"代表性原文片段1\",\"片段2\",\"片段3（各50-150字）\"]}\
+。characterSheet 必须基于各批人物档案合并去重后输出，不能为空（全书确实没有人物时除外），不得省略该字段。"
         .to_string();
     let user = format!("参考书《{book_title}》。各批次拆解纪要：\n\n{}", per.join("\n"));
     // v4.7.3：4000 token 容易被截断导致 JSON 解析失败，提到 6000

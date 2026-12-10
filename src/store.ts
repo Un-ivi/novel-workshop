@@ -370,6 +370,8 @@ interface State {
   runStyleAnalyze(text: string, mode?: StyleAnalyzeMode): boolean
   /** 中止拆书任务 */
   abortStyleAnalyze(): void
+  /** v4.7.4：为已有参考书补全人物档案（只补这一项） */
+  fillStylecardCharacters(cardId: string): Promise<void>
   /** 挂载/卸载风格卡（cardId=null 卸载），写回 story.json */
   mountStylecard(cardId: string | null): Promise<void>
   /** 重命名风格卡 */
@@ -1673,6 +1675,12 @@ export const useStore = create<State>()((set, get) => ({
 
   abortStyleAnalyze() {
     window.api.styleAnalyzeAbort()
+  },
+
+  /** v4.7.4：补全已有参考书的人物档案，并刷新列表 */
+  async fillStylecardCharacters(cardId) {
+    const saved = await window.api.stylecardFillCharacters(cardId)
+    set({ stylecards: get().stylecards.map((c) => (c.id === cardId ? saved : c)) })
   },
 
   /** 挂载/卸载风格卡：仅打开书时写回 story.styleCardId */
