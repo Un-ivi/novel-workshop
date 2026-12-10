@@ -458,9 +458,13 @@ export default function InspireView() {
   }
 
   const skipQuestion = (i: number) => {
-    setChipSel((prev) => ({ ...prev, [i]: [] }))
-    setSupplements((prev) => ({ ...prev, [i]: '' }))
-    applyAnswer(i, { ...chipSel, [i]: [] }, { ...supplements, [i]: '' })
+    // v4.7.6：一次算好跳过后的问题状态，避免用闭包里的旧 chipSel/supplements 覆盖其他题
+    const nextChips = { ...chipSel, [i]: [] }
+    const nextSups = { ...supplements, [i]: '' }
+    setChipSel(nextChips)
+    setSupplements(nextSups)
+    applyAnswer(i, nextChips, nextSups)
+    useStore.getState().showToast('已跳过此题')
   }
 
   /* ---- 蓝图生成（整体/重新生成共用） ---- */
@@ -1779,7 +1783,7 @@ function QuestionCard({
             onClick={onSkip}
             disabled={disabled}
             title="跳过此题"
-            className="shrink-0 rounded-full px-2 py-0.5 text-[10px] text-[var(--dim)] transition-colors hover:bg-[var(--panel2)] hover:text-[var(--text)] disabled:cursor-not-allowed disabled:opacity-40"
+            className="min-h-8 shrink-0 rounded-lg border border-[var(--border)] bg-[var(--panel2)] px-3 py-1.5 text-[11px] font-medium text-[var(--dim)] transition-colors hover:border-[var(--accent)] hover:text-[var(--accent)] active:bg-[var(--accent-soft)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             跳过
           </button>

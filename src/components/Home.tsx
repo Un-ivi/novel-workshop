@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from '../store'
 import type { ManuscriptPreview } from '../shared/types'
-import { ViewHeader, Icon, useEscape } from './Common'
+import { ViewHeader, Icon, useEscape, Portal } from './Common'
 import OneSentenceWizard from './OneSentenceWizard'
 
 const fmt = (iso: string): string => {
@@ -59,6 +59,19 @@ export default function Home() {
     setDraftsModal(false)
     setImportPreview(null)
   })
+  // v4.7.6：Android 返回键先关闭本页弹窗，不要直接退回桌面
+  useEffect(() => {
+    const onBack = (e: Event) => {
+      if (!creating && !importPreview && !draftsModal && !wizardOpen) return
+      e.preventDefault()
+      setCreating(false)
+      setImportPreview(null)
+      setDraftsModal(false)
+      setWizardOpen(false)
+    }
+    window.addEventListener('nw:back', onBack)
+    return () => window.removeEventListener('nw:back', onBack)
+  }, [creating, importPreview, draftsModal, wizardOpen])
   const [deletingDraftId, setDeletingDraftId] = useState<string | null>(null)
   const [newTitle, setNewTitle] = useState('')
   const [exportingId, setExportingId] = useState<string | null>(null)
@@ -345,6 +358,7 @@ export default function Home() {
 
       {/* 新建作品弹窗：v2.8 双模式（快速新建 / 从一句话开始） */}
       {creating && (
+        <Portal>
         <div
           className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-sm"
           onClick={() => setCreating(false)}
@@ -447,13 +461,19 @@ export default function Home() {
             )}
           </div>
         </div>
+        </Portal>
       )}
 
       {/* v4.3：一句话开书向导（增量入口，不影响原有完整功能） */}
-      {wizardOpen && <OneSentenceWizard onClose={() => setWizardOpen(false)} />}
+      {wizardOpen && (
+        <Portal>
+          <OneSentenceWizard onClose={() => setWizardOpen(false)} />
+        </Portal>
+      )}
 
       {/* v4.3：存量书稿导入预览（确认书名与分章后再建书） */}
       {importPreview && (
+        <Portal>
         <div
           className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-sm"
           onClick={() => setImportPreview(null)}
@@ -516,10 +536,12 @@ export default function Home() {
             </div>
           </div>
         </div>
+        </Portal>
       )}
 
       {/* v2.9：灵感草稿列表弹窗（名称/更新时间/删除/继续；上限 10 提示清理） */}
       {draftsModal && (
+        <Portal>
         <div
           className="animate-fade fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-sm"
           onClick={() => setDraftsModal(false)}
@@ -588,6 +610,7 @@ export default function Home() {
             </div>
           </div>
         </div>
+        </Portal>
       )}
     </div>
   )

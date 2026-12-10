@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
+import { onBackButtonPress, exit } from '@tauri-apps/api/app'
 import { useStore } from './store'
 import NavRail from './components/NavRail'
 import Home from './components/Home'
@@ -44,6 +45,76 @@ export default function App() {
   useEffect(() => {
     paletteOpenRef.current = paletteOpen
   }, [paletteOpen])
+
+  /* v4.7.6：Android 返回键/侧滑返回——先关弹窗，再退回上一页，根页面才退出 */
+  const viewHistoryRef = useRef<Array<typeof view>>([])
+  const lastViewRef = useRef(view)
+  const skipHistoryRef = useRef(false)
+
+  useEffect(() => {
+    if (skipHistoryRef.current) {
+      // 这一步是返回键触发的回退，不再记录成新的前进历史
+      skipHistoryRef.current = false
+      lastViewRef.current = view
+      return
+    }
+    if (lastViewRef.current !== view) {
+      viewHistoryRef.current.push(lastViewRef.current)
+      if (viewHistoryRef.current.length > 40) viewHistoryRef.current.shift()
+      lastViewRef.current = view
+    }
+  }, [view])
+
+  useEffect(() => {
+    let unlisten: (() => void) | undefined
+    let disposed = false
+    const setup = async () => {
+      try {
+        const listener = await onBackButtonPress(({ canGoBack }) => {
+          const st = useStore.getState()
+          if (st.focusMode) {
+            st.setFocusMode(false)
+            return
+          }
+          if (paletteOpenRef.current) {
+            setPaletteOpen(false)
+            return
+          }
+          // 先让当前页面关闭自己的弹窗/抽屉，页面调用 preventDefault 即表示已处理
+          const ev = new CustomEvent('nw:back', { cancelable: true })
+          window.dispatchEvent(ev)
+          if (ev.defaultPrevented) return
+          const prev = viewHistoryRef.current.pop()
+          if (prev) {
+            skipHistoryRef.current = true
+            st.setView(prev)
+            return
+          }
+          if (canGoBack) {
+            window.history.back()
+            return
+          }
+          // 已在书架根页面：落盘后退出
+          void (async () => {
+            if (st.story) {
+              await st.flushOutline().catch(() => undefined)
+              await st.persist().catch(() => undefined)
+            }
+            await exit(0)
+          })()
+        })
+        if (disposed) void listener.unregister()
+        else unlisten = () => void listener.unregister()
+      } catch {
+        /* 非 Android 平台不支持返回键监听 */
+      }
+    }
+    void setup()
+    return () => {
+      disposed = true
+      unlisten?.()
+    }
+  }, [])
 
   // 手机端「更多」抽屉通过自定义事件打开命令面板（键盘快捷键在触屏上不可用）
   useEffect(() => {

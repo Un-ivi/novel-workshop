@@ -163,15 +163,15 @@ body {
     transform: none;
   }
 }
-/* v4.4.1：切换页面时轻微上浮淡入，避免生硬跳变 */
+/* v4.4.1：切换页面时淡入，避免生硬跳变
+   v4.7.6：去掉 transform——滚动容器一旦带 transform，内部 `fixed` 弹窗会相对容器定位，
+   Android 上会出现新建弹窗跑到列表顶部、需要先滑上去才能看到的问题。 */
 @keyframes view-in {
   from {
     opacity: 0;
-    transform: translateY(10px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 

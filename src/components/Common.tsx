@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useStore } from '../store'
 import type { Theme } from '../shared/types'
+
+/**
+ * v4.7.6：弹窗统一挂到 body。
+ * Android WebView 下，滚动容器上的 transform/overflow 会让内部 `fixed inset-0` 相对容器定位，
+ * 导致弹窗跑到列表顶部、用户还得先滑上去才能看到。
+ */
+export function Portal({ children }: { children: ReactNode }) {
+  if (typeof document === 'undefined') return null
+  return createPortal(children, document.body)
+}
 
 /* ---------- 线性图标（lucide 风格，stroke SVG） ---------- */
 const ICON_PATHS: Record<string, ReactNode> = {
