@@ -123,6 +123,9 @@ export default function InspireView() {
   const [styleAssets, setStyleAssets] = useState<StyleCardListItem[]>([])
   const [worldAssets, setWorldAssets] = useState<WorldSummary[]>([])
   const [assetsOpen, setAssetsOpen] = useState(false)
+  /* v4.7.10：想法页的「文风 / 参考书」「参考人设」独立折叠状态 */
+  const [styleOpen, setStyleOpen] = useState(false)
+  const [personaOpen, setPersonaOpen] = useState(false)
   const [expandedCh, setExpandedCh] = useState<number | null>(null)
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({ core: true, world: true, volume: true, chapters: true })
   const [chipSel, setChipSel] = useState<Record<number, string[]>>({})
@@ -600,6 +603,17 @@ export default function InspireView() {
     })
   }
 
+  /** 文风 / 参考书单选（同一时间只挂载一本） */
+  const toggleStyleRef = (item: StyleCardListItem) => {
+    const active = draft?.styleCardRef?.bookId === item.bookId && draft.styleCardRef?.cardId === item.card.id
+    update({ styleCardRef: active ? null : { bookId: item.bookId, cardId: item.card.id } })
+  }
+  const activeStyleAsset = draft?.styleCardRef
+    ? referenceAssets.find(
+        (s) => s.bookId === draft.styleCardRef?.bookId && s.card.id === draft.styleCardRef?.cardId
+      )
+    : null
+
   /** 所选风格卡已被删除（列表中找不到）→ 预提示"成书时将跳过" */
   const styleCardMissing =
     draft?.styleCardRef != null &&
@@ -963,10 +977,83 @@ export default function InspireView() {
             />
             <div className="mt-1.5 text-right text-[11px] tabular-nums text-[var(--dim)]">{draft.idea.trim().length} 字</div>
 
+            {/* v4.7.10：新建书第一步即可选文风 / 参考书 */}
+            <section className="mt-5 rounded-2xl border border-[var(--border)] bg-[var(--panel)]">
+              <button
+                onClick={() => setStyleOpen(!styleOpen)}
+                className="flex w-full items-center justify-between px-5 py-3 text-left"
+              >
+                <span>
+                  <span className="text-sm font-bold">✍️ 文风 / 参考书</span>
+                  <span className="ml-2 text-[11px] text-[var(--dim)]">
+                    {activeStyleAsset ? `已选：${activeStyleAsset.card.name}` : '单选，写作时自动注入文风'}
+                  </span>
+                </span>
+                <span className={`text-xs text-[var(--dim)] transition-transform duration-300 ${styleOpen ? 'rotate-180' : ''}`}>▼</span>
+              </button>
+              {styleOpen && (
+                <div className="border-t border-[var(--border)] px-5 py-4">
+                  {referenceAssets.length === 0 ? (
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-[11px] text-[var(--dim)]">还没有文风卡或参考书，可在「参考书」页导入作品拆解</p>
+                      <button onClick={() => setView('stylecard')} className="shrink-0 text-[11px] text-[var(--accent)] underline">
+                        去参考书页 →
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-2">
+                        {referenceAssets.map((item) => {
+                          const active =
+                            activeStyleAsset?.bookId === item.bookId && activeStyleAsset?.card.id === item.card.id
+                          const preview = (item.card.prose || item.card.samples?.[0] || item.card.characterSheet || '')
+                            .replace(/\s+/g, ' ')
+                            .slice(0, 60)
+                          return (
+                            <button
+                              key={`${item.bookId}:${item.card.id}`}
+                              onClick={() => toggleStyleRef(item)}
+                              className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all ${
+                                active ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border)] hover:border-[var(--accent)]'
+                              }`}
+                            >
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border text-[10px] ${
+                                  active ? 'border-[var(--accent)] bg-[var(--accent)] text-white' : 'border-[var(--dim)]'
+                                }`}
+                              >
+                                {active ? '✓' : ''}
+                              </span>
+                              <span className="min-w-0 flex-1">
+                                <span className={`block truncate text-xs font-medium ${active ? 'text-[var(--accent)]' : ''}`}>
+                                  {item.card.name}
+                                  <span className="ml-1.5 rounded bg-[var(--panel2)] px-1 py-0.5 text-[10px] font-normal text-[var(--dim)]">
+                                    {item.card.kind === 'style' ? '文风' : '参考书'}
+                                  </span>
+                                </span>
+                                <span className="mt-0.5 block truncate text-[11px] text-[var(--dim)]">
+                                  {preview || '暂无文风样本'}
+                                </span>
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      {styleCardMissing && (
+                        <p className="mt-2 rounded-lg bg-amber-400/10 px-3 py-2 text-[11px] text-amber-500">
+                          已选文风/参考书已被删除，生成时将自动跳过
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+
             {/* v4.7.8：新建书第一步即可选用独立人设 */}
             <section className="mt-5 rounded-2xl border border-[var(--border)] bg-[var(--panel)]">
               <button
-                onClick={() => setAssetsOpen(!assetsOpen)}
+                onClick={() => setPersonaOpen(!personaOpen)}
                 className="flex w-full items-center justify-between px-5 py-3 text-left"
               >
                 <span>
@@ -975,9 +1062,9 @@ export default function InspireView() {
                     {selectedPersonaIds.length > 0 ? `已选 ${selectedPersonaIds.length} 个` : '可选多个，生成人物卡时参考'}
                   </span>
                 </span>
-                <span className={`text-xs text-[var(--dim)] transition-transform duration-300 ${assetsOpen ? 'rotate-180' : ''}`}>▼</span>
+                <span className={`text-xs text-[var(--dim)] transition-transform duration-300 ${personaOpen ? 'rotate-180' : ''}`}>▼</span>
               </button>
-              {assetsOpen && (
+              {personaOpen && (
                 <div className="border-t border-[var(--border)] px-5 py-4">
                   {personaAssets.length === 0 ? (
                     <div className="flex items-center justify-between gap-3">

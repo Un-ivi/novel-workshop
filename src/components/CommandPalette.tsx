@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { useStore } from '../store'
 import type { View } from '../store'
-import { NAV_ITEMS, BOOK_VIEWS } from './NavRail'
+import { NAV_ITEMS } from './NavRail'
 import { Icon } from './Common'
 
 /**
@@ -48,13 +48,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
         icon: nav.icon,
         group: '视图',
         run: () => {
-          const st = useStore.getState()
-          if (!st.story && BOOK_VIEWS.has(nav.key as View)) {
-            st.setView('shelf')
-            st.showToast('未选中任何作品，请先打开或新建一本')
-            return
-          }
-          st.setView(nav.key as View)
+          useStore.getState().setView(nav.key as View)
         }
       })
     }

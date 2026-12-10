@@ -10,6 +10,8 @@ import { Icon, ThemeSwitcher } from './Common'
  */
 type NavGroup = 'create' | 'material' | 'quality' | 'system'
 const GROUP_ORDER: NavGroup[] = ['create', 'material', 'quality', 'system']
+/** v4.7.10：桌面导航也显示分区名，明确「通用素材」与「书内功能」的边界 */
+const GROUP_LABEL: Record<NavGroup, string> = { create: '创作', material: '素材', quality: '质检', system: '系统' }
 
 export const NAV_ITEMS: { key: View; icon: string; label: string; short: string; core?: boolean; group: NavGroup }[] = [
   { key: 'shelf', icon: 'shelf', label: '书架', short: '书架', core: true, group: 'create' },
@@ -34,31 +36,10 @@ export const NAV_ITEMS: { key: View; icon: string; label: string; short: string;
   { key: 'settings', icon: 'settings', label: '设置', short: '设置', core: true, group: 'system' }
 ]
 
-/** 这些入口必须先打开一本书；没选书时回书架并提示，而不是点了没反应 */
-export const BOOK_VIEWS = new Set<View>([
-  'write',
-  'read',
-  'outline',
-  'inspiration',
-  'setting',
-  'world',
-  'knowledge',
-  'bible',
-  'foreshadow',
-  'characters',
-  'storymap',
-  'audit',
-  'analysis',
-  'revision',
-  'stats'
-])
-
-/** 左侧导航栏：图标栏 + 活动指示 + 普通/专业模式切换 */
+/** 左侧导航栏：图标栏 + 活动指示；所有入口均可直接打开，未选书时由页面自行提示 */
 export default function NavRail() {
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
-  const story = useStore((s) => s.story)
-  const showToast = useStore((s) => s.showToast)
   // v2.10：预算预警小点（≥80% 黄 / ≥100% 红），挂在「统计」图标右上角
   const budget = useStore((s) => s.budget)
   const budgetDot = budget && budget.budget > 0 ? (budget.ratio >= 1.0 ? 'red' : budget.ratio >= 0.8 ? 'yellow' : null) : null
@@ -69,16 +50,6 @@ export default function NavRail() {
     key: g as string,
     items: visible.filter((i) => i.group === g)
   })).filter((s) => s.items.length > 0)
-
-  const handleClick = (item: (typeof NAV_ITEMS)[number]) => {
-    if (!story && BOOK_VIEWS.has(item.key)) {
-      // 没打开书时点需要书稿的入口 → 回书架并给出可见提示
-      setView('shelf')
-      showToast('未选中任何作品，请先打开或新建一本')
-      return
-    }
-    setView(item.key)
-  }
 
   return (
     <nav className="animate-slide-right hidden w-16 shrink-0 flex-col items-center border-r border-[var(--border)] bg-[var(--panel)] py-4 md:flex">
@@ -106,6 +77,9 @@ export default function NavRail() {
         {sections.map((section, si) => (
           <div key={section.key} className="flex w-full shrink-0 flex-col items-center gap-1.5">
             {si > 0 && <span className="my-0.5 h-px w-7 shrink-0 rounded-full bg-[var(--border)]" />}
+            <span className="shrink-0 text-[8px] leading-none tracking-widest text-[var(--dim)]/70">
+              {GROUP_LABEL[section.key as NavGroup]}
+            </span>
             {section.items.map((item) => {
               const active = view === item.key
               return (
@@ -113,7 +87,7 @@ export default function NavRail() {
                   key={item.key}
                   title={item.label}
                   aria-label={item.label}
-                  onClick={() => handleClick(item)}
+                  onClick={() => setView(item.key)}
                   className={`group relative flex h-10 w-11 shrink-0 flex-col items-center justify-center rounded-xl transition-all duration-200 ${
                     active
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)] ring-1 ring-[var(--accent)]/25'

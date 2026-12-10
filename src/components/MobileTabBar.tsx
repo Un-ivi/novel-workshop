@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import type { View } from '../store'
-import { NAV_ITEMS, BOOK_VIEWS } from './NavRail'
+import { NAV_ITEMS } from './NavRail'
 import { Icon } from './Common'
 
 /**
@@ -23,9 +23,7 @@ const GROUP_ORDER = ['create', 'material', 'quality', 'system']
 
 export default function MobileTabBar() {
   const view = useStore((s) => s.view)
-  const story = useStore((s) => s.story)
   const setView = useStore((s) => s.setView)
-  const showToast = useStore((s) => s.showToast)
   const [moreOpen, setMoreOpen] = useState(false)
   const sheetRef = useRef<HTMLDivElement>(null)
 
@@ -44,12 +42,6 @@ export default function MobileTabBar() {
   }, [moreOpen, view])
 
   const go = (key: View) => {
-    if (!story && BOOK_VIEWS.has(key)) {
-      setMoreOpen(false)
-      setView('shelf')
-      showToast('未选中任何作品，请先打开或新建一本')
-      return
-    }
     setMoreOpen(false)
     setView(key)
   }
