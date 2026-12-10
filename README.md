@@ -84,7 +84,7 @@ AI 续写、选区润色、卡文助手与写作流水线协同工作，支持�
 
 <div align="center">
   <a href="https://github.com/Un-ivi/novel-workshop/releases/latest">
-    <img src="https://img.shields.io/badge/下载小说工坊-v4.7.4-756DE0?style=for-the-badge" alt="下载小说工坊 v4.7.4" />
+    <img src="https://img.shields.io/badge/下载小说工坊-v4.7.5-756DE0?style=for-the-badge" alt="下载小说工坊 v4.7.5" />
   </a>
 </div>
 

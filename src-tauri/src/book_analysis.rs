@@ -314,22 +314,89 @@ async fn reduce_or_merge(
     }
 }
 
+/* ---------- v4.7.5：批次人物档案去重合并 ---------- */
+
+/// 收集各批次提取到的人物档案行，供最终档案兜底。
+fn collect_batch_character_lines(parts: &[Value]) -> Vec<String> {
+    let mut lines = Vec::new();
+    for p in parts {
+        let text = field_text(p, "characterSheet");
+        for line in text.lines() {
+            let line = line.trim();
+            if !line.is_empty() {
+                lines.push(line.to_string());
+            }
+        }
+    }
+    lines
+}
+
+/// 从「姓名｜身份…」或「姓名：…」中提取姓名，用于去重。
+fn character_name(line: &str) -> Option<String> {
+    let line = line.trim().trim_start_matches(|c: char| {
+        c.is_ascii_digit()
+            || matches!(c, '.' | '、' | ')' | '）' | '-' | '*' | '•' | ' ' | '\t')
+    });
+    let head = line
+        .split(|c| matches!(c, '：' | ':' | '｜' | '|' | '（' | '('))
+        .next()?
+        .trim();
+    let mut head = head;
+    for prefix in ["主角", "女主", "男主", "配角", "反派", "核心", "主要", "重要"] {
+        if let Some(rest) = head.strip_prefix(prefix) {
+            head = rest.trim();
+        }
+    }
+    if head.is_empty() || head.chars().count() > 12 {
+        return None;
+    }
+    if head.starts_with("人物") || head.starts_with("姓名") {
+        return None;
+    }
+    Some(head.to_string())
+}
+
+/// 把批次人物档案按姓名并入最终档案，防止归并模型压缩时漏掉女主等重要人物。
+fn merge_character_sheet(base: &str, extra_lines: &[String]) -> String {
+    let mut out = base.trim().to_string();
+    let mut names: Vec<String> = out.lines().filter_map(character_name).collect();
+    for line in extra_lines {
+        let Some(name) = character_name(line) else {
+            continue;
+        };
+        if names.iter().any(|n| n == &name) {
+            continue;
+        }
+        names.push(name);
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        out.push_str(line);
+        if out.chars().count() >= 2400 {
+            break;
+        }
+    }
+    out
+}
+
 /* ---------- v4.7.4：人物档案补全 ---------- */
 
 const CHARACTER_SHEET_STAGE: &str = "reference_character";
 
 /// 用卡内已提炼的人物手法/剧情/结构/世界观整理人物档案（不重新读全书）。
 fn character_sheet_prompt(title: &str, card: &StyleCard) -> (String, String, u32) {
-    let system = "你是资深小说编辑。以下是一本参考书已提炼的内容。请整理主要人物档案，供新书借鉴人设。要求：输出 3~8 位最重要的人物，每人一行，格式为「姓名｜身份/阵营｜核心目标｜性格特征｜人物关系｜成长弧光」；字段无法确定的写「未明确」，禁止编造与既有信息冲突的内容。只输出 JSON：{\"characterSheet\":\"人物档案（每行一人）\"}";
+    let system = "你是资深小说编辑。以下是一本参考书已提炼的内容。请整理主要人物档案，供新书借鉴人设。要求：输出 8~15 位最重要的人物；必须包含男女主、核心配角与主要反派，不得只列主角；每人一行，格式为「姓名｜身份/阵营｜核心目标｜性格特征｜人物关系｜成长弧光」；字段无法确定的写「未明确」，禁止编造与既有信息冲突的内容。只输出 JSON：{\"characterSheet\":\"人物档案（每行一人）\"}";
+    let samples: String = card.samples.iter().take(3).cloned().collect::<Vec<_>>().join("\n");
     let user = format!(
-        "参考书《{}》。\n人物塑造手法：{}\n剧情主线：{}\n结构拆解：{}\n世界观设定：{}",
+        "参考书《{}》。\n人物塑造手法：{}\n剧情主线：{}\n结构拆解：{}\n世界观设定：{}\n样章摘录：{}",
         title,
         card.characters.trim(),
         card.plot.trim(),
         card.outline.trim(),
-        card.world_setting.trim()
+        card.world_setting.trim(),
+        samples.chars().take(1200).collect::<String>()
     );
-    (system.into(), user, 1500)
+    (system.into(), user, 2200)
 }
 
 async fn extract_character_sheet(
@@ -484,6 +551,8 @@ async fn style_analyze_inner(
     if parts.is_empty() {
         return Err("所有批次均分析失败，请检查网络或模型配置后重试".into());
     }
+    // v4.7.5：先留存批次人物档案，归并后按姓名去重并入，避免女主等重要人物被压缩掉
+    let batch_character_lines = collect_batch_character_lines(&parts);
 
     /* ----- reduce：≤8 批一次归并；>8 批两层预归并 ----- */
     progress(0, "reduce");
@@ -510,6 +579,8 @@ async fn style_analyze_inner(
     card.name = title;
     card.kind = if mode.is_reference() { "reference".into() } else { "style".into() };
     card.source = StyleCardSource { chars, batches: total };
+    // v4.7.5：把批次里出现但归并结果漏掉的人物补回档案
+    card.character_sheet = merge_character_sheet(&card.character_sheet, &batch_character_lines);
     // v4.7.4：归并后人物档案仍为空时，用已提炼的剧情/人物手法再补一次，避免空档案
     if mode.is_reference() && card.character_sheet.trim().is_empty() {
         match extract_character_sheet(&config, &dir, book_id, &card.name, &card, token).await {
@@ -715,6 +786,27 @@ mod tests {
         assert!(card.character_sheet.contains("江芷微"));
         assert!(card.character_sheet.contains('\n'), "数组人物应逐行拼接");
         assert!(card.world_setting.contains("古代武侠") && card.world_setting.contains("势力"));
+    }
+
+    #[test]
+    fn test_merge_character_sheet_keeps_female_lead_and_dedupes() {
+        // v4.7.5：归并结果只保留少数主角时，批次里出现过的女主/配角要被补回且不重复
+        let base = "孟奇｜主角/正义阵营｜寻找真相\n安国邪｜反派/邪恶阵营｜颠覆武林";
+        let extra = vec![
+            "顾小桑：女主，神秘少女，与孟奇有宿命牵绊".to_string(),
+            "孟奇：少林弟子".to_string(),
+            "主角孟奇：少年".to_string(),
+            "1. 江芷微｜侠女｜行侠仗义".to_string(),
+        ];
+        let merged = merge_character_sheet(base, &extra);
+        assert!(merged.contains("顾小桑"), "女主不能被漏掉");
+        assert!(merged.contains("江芷微"), "编号前缀人物也要能识别");
+        let mengqi_lines = merged
+            .lines()
+            .filter(|l| character_name(l).as_deref() == Some("孟奇"))
+            .count();
+        assert_eq!(mengqi_lines, 1, "同名人物不能重复");
+        assert!(merged.contains("安国邪"), "原有档案要保留");
     }
 
     #[test]
