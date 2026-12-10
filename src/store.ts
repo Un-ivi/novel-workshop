@@ -376,6 +376,10 @@ interface State {
   mountStylecard(cardId: string | null): Promise<void>
   /** 重命名风格卡 */
   renameStylecard(cardId: string, name: string): Promise<void>
+  /** v4.7.7：保存/更新人设卡或参考书（id 为空由后端生成），刷新列表 */
+  saveStylecard(card: StyleCard): Promise<StyleCard>
+  /** v4.7.7：把参考书的人物档案提取为独立人设卡 */
+  extractPersona(cardId: string): Promise<StyleCard>
   /** 删除风格卡（若已挂载则同时卸载） */
   removeStylecard(cardId: string): Promise<void>
   /* ----- v4.7：长书拆解 ----- */
@@ -1699,6 +1703,41 @@ export const useStore = create<State>()((set, get) => ({
     if (!card || !name.trim()) return
     const saved = await window.api.styleLibrarySave({ ...card, name: name.trim() })
     set({ stylecards: s.stylecards.map((c) => (c.id === cardId ? saved : c)) })
+  },
+
+  /** v4.7.7：保存/更新人设卡或参考书，刷新列表（新卡插入最前） */
+  async saveStylecard(card) {
+    const saved = await window.api.styleLibrarySave(card)
+    const rest = get().stylecards.filter((c) => c.id !== saved.id)
+    set({ stylecards: [saved, ...rest] })
+    return saved
+  },
+
+  /** v4.7.7：把参考书的人物档案提取为独立人设卡（清空参考书专属字段，避免被当成参考书） */
+  async extractPersona(cardId) {
+    const card = get().stylecards.find((c) => c.id === cardId)
+    if (!card) throw new Error('参考书不存在或已删除')
+    const sheet = card.characterSheet.trim()
+    if (!sheet) throw new Error('该参考书还没有人物档案，请先补全')
+    const now = new Date().toISOString()
+    return get().saveStylecard({
+      ...card,
+      id: '',
+      kind: 'persona',
+      name: `${card.name} · 人设`,
+      source: { ...card.source },
+      structure: '',
+      hooks: '',
+      characters: '',
+      prose: '',
+      samples: [],
+      plot: '',
+      characterSheet: sheet,
+      worldSetting: '',
+      outline: '',
+      createdAt: now,
+      updatedAt: now
+    })
   },
 
   /** 删除风格卡；若正是当前书挂载卡则同时卸载 */

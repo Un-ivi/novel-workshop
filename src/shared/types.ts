@@ -1491,6 +1491,8 @@ export interface InspirationDraft {
   styleCardRef: StyleCardRef | null
   /** v2.9：选用的共享世界观库 id 列表（成书时写入 sharedRefs） */
   sharedWorldIds: string[]
+  /** v4.7.7：选用的独立人设卡 id 列表（仅用于人物生成时参考；旧草稿缺省空） */
+  referencePersonaIds: string[]
   createdAt: string
   updatedAt: string
 }

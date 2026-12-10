@@ -2361,6 +2361,35 @@ pub fn asset_brief(data_dir: &Path, draft: &InspirationDraft) -> String {
         }
     }
 
+    // v4.7.7：独立参考人设——从参考书分离出来的人设卡，可在新建书时多选复用
+    if !draft.reference_persona_ids.is_empty() {
+        let mut blocks: Vec<String> = Vec::new();
+        for id in &draft.reference_persona_ids {
+            let Some(card) = storage::load_style_library_core(data_dir, id) else {
+                continue; // 卡片已删除 → 静默跳过
+            };
+            let profile = if !card.character_sheet.trim().is_empty() {
+                card.character_sheet.trim()
+            } else {
+                card.characters.trim()
+            };
+            if profile.trim().is_empty() {
+                continue;
+            }
+            blocks.push(format!(
+                "《{}》：\n{}",
+                card.name,
+                truncate(profile, ASSET_CHAR_TRUNC)
+            ));
+        }
+        if !blocks.is_empty() {
+            parts.push(format!(
+                "【参考人设】生成本书人物卡/角色时，请借鉴以下人设的身份定位、核心目标、性格特征、人物关系与成长弧光；如与本书题材冲突，保留人物内核并按本书设定调整姓名与背景：\n{}",
+                blocks.join("\n\n")
+            ));
+        }
+    }
+
     if !draft.shared_world_ids.is_empty() {
         let mut lib_names: Vec<String> = Vec::new();
         let mut entry_titles: Vec<String> = Vec::new();
@@ -3412,6 +3441,37 @@ mod tests {
         assert_eq!(asset_brief(dir, &draft_missing), "", "缺失资产静默跳过");
         // 未选择资产 → 空摘要
         assert_eq!(asset_brief(dir, &InspirationDraft::default()), "");
+    }
+
+    #[test]
+    fn test_asset_brief_reference_persona() {
+        let tmp = TempDir::new("asset-persona");
+        let dir = tmp.path();
+        // 独立人设卡存全局库（kind = persona）
+        let persona = crate::types::StyleCard {
+            id: "sc_persona1".into(),
+            name: "隐忍复仇的落难贵女".into(),
+            kind: "persona".into(),
+            character_sheet: "沈青梧｜落难贵女｜重振家族｜外柔内刚｜与旧仆情同姐妹".into(),
+            ..Default::default()
+        };
+        storage::save_style_library_core(dir, persona).unwrap();
+
+        let draft = InspirationDraft {
+            reference_persona_ids: vec!["sc_persona1".into()],
+            ..Default::default()
+        };
+        let brief = asset_brief(dir, &draft);
+        assert!(brief.contains("参考人设"), "人设卡进入蓝图生成");
+        assert!(brief.contains("隐忍复仇的落难贵女"), "含人设卡名");
+        assert!(brief.contains("沈青梧"), "含人物档案");
+
+        // 已删除的人设卡静默跳过
+        let missing = InspirationDraft {
+            reference_persona_ids: vec!["sc_gone".into()],
+            ..Default::default()
+        };
+        assert_eq!(asset_brief(dir, &missing), "");
     }
 
     #[test]

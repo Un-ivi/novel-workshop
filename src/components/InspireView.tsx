@@ -27,6 +27,7 @@ const emptyDraft = (): InspirationDraft => ({
   followupRounds: 0,
   styleCardRef: null,
   sharedWorldIds: [],
+  referencePersonaIds: [],
   createdAt: '',
   updatedAt: ''
 })
@@ -588,12 +589,26 @@ export default function InspireView() {
     })
   }
 
+  /* v4.7.7：独立人设卡与参考书分开：单选列表排除人设卡，人设卡单独多选 */
+  const referenceAssets = styleAssets.filter((s) => s.card.kind !== 'persona')
+  const personaAssets = styleAssets.filter((s) => s.card.kind === 'persona')
+  const selectedPersonaIds = draft?.referencePersonaIds ?? []
+
+  const togglePersona = (cardId: string) => {
+    const cur = draft?.referencePersonaIds ?? []
+    update({
+      referencePersonaIds: cur.includes(cardId) ? cur.filter((x) => x !== cardId) : [...cur, cardId]
+    })
+  }
+
   /** 所选风格卡已被删除（列表中找不到）→ 预提示"成书时将跳过" */
   const styleCardMissing =
     draft?.styleCardRef != null &&
-    !styleAssets.some((s) => s.bookId === draft.styleCardRef?.bookId && s.card.id === draft.styleCardRef?.cardId)
+    !referenceAssets.some((s) => s.bookId === draft.styleCardRef?.bookId && s.card.id === draft.styleCardRef?.cardId)
   /** 所选共享库已被删除 */
   const missingWorldIds = (draft?.sharedWorldIds ?? []).filter((id) => !worldAssets.some((w) => w.meta.id === id))
+  /** 所选人设卡已被删除 */
+  const missingPersonaIds = selectedPersonaIds.filter((id) => !personaAssets.some((p) => p.card.id === id))
 
   /** v2.9：分区"重新生成"小按钮（点击弹覆盖确认，再单独重跑该区） */
   const sectionRegenBtn = (region: BlueprintRegion, volumeIdx?: number) => (
@@ -1029,7 +1044,7 @@ export default function InspireView() {
                       <span className={`h-3.5 w-3.5 rounded-full border ${draft.styleCardRef == null ? 'border-[var(--accent)] bg-[var(--accent)]' : 'border-[var(--dim)]'}`} />
                       不使用
                     </button>
-                    {styleAssets.map((item) => {
+                    {referenceAssets.map((item) => {
                       const active = draft.styleCardRef?.bookId === item.bookId && draft.styleCardRef?.cardId === item.card.id
                       return (
                         <button
@@ -1054,8 +1069,46 @@ export default function InspireView() {
                     {styleCardMissing && (
                       <p className="rounded-lg bg-amber-400/10 px-3 py-2 text-[11px] text-amber-500">原资产已删除，成书时将自动跳过</p>
                     )}
-                    {styleAssets.length === 0 && (
+                    {referenceAssets.length === 0 && (
                       <p className="text-[11px] text-[var(--dim)]">还没有任何参考书，可在「参考书」页导入作品拆解生成</p>
+                    )}
+                  </div>
+
+                  {/* v4.7.7：独立参考人设多选（从参考书分离，或人设库直接新建） */}
+                  <p className="mt-4 text-xs font-semibold text-[var(--dim)]">参考人设（可多选）</p>
+                  <div className="mt-2 space-y-2">
+                    {personaAssets.map((item) => {
+                      const active = selectedPersonaIds.includes(item.card.id)
+                      const preview = (item.card.characterSheet || item.card.characters).replace(/\s+/g, ' ').slice(0, 60)
+                      return (
+                        <button
+                          key={item.card.id}
+                          onClick={() => togglePersona(item.card.id)}
+                          className={`flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-all ${
+                            active ? 'border-[var(--accent)] bg-[var(--accent-soft)]' : 'border-[var(--border)] hover:border-[var(--accent)]'
+                          }`}
+                        >
+                          <span
+                            className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border text-[10px] ${
+                              active ? 'border-[var(--accent)] bg-[var(--accent)] text-white' : 'border-[var(--dim)]'
+                            }`}
+                          >
+                            {active ? '✓' : ''}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className={`block truncate text-xs font-medium ${active ? 'text-[var(--accent)]' : ''}`}>{item.card.name}</span>
+                            <span className="mt-0.5 block truncate text-[11px] text-[var(--dim)]">{preview || '暂无人物档案'}</span>
+                          </span>
+                        </button>
+                      )
+                    })}
+                    {missingPersonaIds.length > 0 && (
+                      <p className="rounded-lg bg-amber-400/10 px-3 py-2 text-[11px] text-amber-500">
+                        {missingPersonaIds.length} 个已选人设已被删除，生成时将自动跳过
+                      </p>
+                    )}
+                    {personaAssets.length === 0 && (
+                      <p className="text-[11px] text-[var(--dim)]">还没有独立人设卡，可在「参考书」页的人设库新建或从参考书提取</p>
                     )}
                   </div>
 

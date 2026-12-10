@@ -1417,6 +1417,8 @@ pub struct InspirationDraft {
     pub style_card_ref: Option<StyleCardRef>,
     /// v2.9：选用的共享世界观库 id 列表（成书时写 story.sharedRefs；旧草稿缺省空）
     pub shared_world_ids: Vec<String>,
+    /// v4.7.7：选用的独立人设卡 id 列表（仅用于人物生成时参考；旧草稿缺省空）
+    pub reference_persona_ids: Vec<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -1725,6 +1727,7 @@ mod tests {
             followup_rounds: 1,
             style_card_ref: Some(StyleCardRef { book_id: "b-src".into(), card_id: "sc_x".into() }),
             shared_world_ids: vec!["w_abc".into()],
+            reference_persona_ids: vec!["sc_persona".into()],
             volumes: vec![],
             preview_chapter: None,
             active_volume: 0,
@@ -1738,6 +1741,7 @@ mod tests {
         assert_eq!(v["styleCardRef"]["bookId"], "b-src");
         assert_eq!(v["styleCardRef"]["cardId"], "sc_x");
         assert_eq!(v["sharedWorldIds"][0], "w_abc");
+        assert_eq!(v["referencePersonaIds"][0], "sc_persona");
         assert_eq!(v["questions"][0]["dimension"], "genre");
         let bp = &v["blueprint"];
         assert_eq!(bp["worldBrief"], "大灾变后的聚居地时代");

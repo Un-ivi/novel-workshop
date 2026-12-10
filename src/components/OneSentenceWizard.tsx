@@ -130,6 +130,7 @@ export default function OneSentenceWizard({ onClose }: { onClose: () => void }) 
       followupRounds: 0,
       styleCardRef: null,
       sharedWorldIds: [],
+      referencePersonaIds: [],
       createdAt: now,
       updatedAt: now
     }
@@ -202,6 +203,7 @@ export default function OneSentenceWizard({ onClose }: { onClose: () => void }) 
           followupRounds: 0,
           styleCardRef: null,
           sharedWorldIds: [],
+          referencePersonaIds: [],
           createdAt: now,
           updatedAt: now
         })
