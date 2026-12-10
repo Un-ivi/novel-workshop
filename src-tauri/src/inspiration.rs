@@ -1261,6 +1261,17 @@ fn retryable_llm_error(e: &str) -> bool {
         || e.to_lowercase().contains("timed out")
 }
 
+/// 智谱 glm-4.7 高峰期限流时的兜底模型（4-flash 仍免费且更稳）
+fn glm_fallback_config(config: &crate::types::LlmConfig) -> Option<crate::types::LlmConfig> {
+    if config.base_url.contains("bigmodel.cn") && config.model.to_ascii_lowercase().starts_with("glm-4.7") {
+        let mut c = config.clone();
+        c.model = "glm-4-flash".into();
+        Some(c)
+    } else {
+        None
+    }
+}
+
 async fn call_and_parse(
     config: &crate::types::LlmConfig,
     system: &str,
@@ -1272,6 +1283,7 @@ async fn call_and_parse(
 ) -> Option<Value> {
     // v4.7.11：免费模型高峰期常 429，重试 2 次并退避 2s/4s
     const ATTEMPTS: usize = 3;
+    let mut rate_limited = false;
     for attempt in 0..ATTEMPTS {
         if token.is_cancelled() {
             return None;
@@ -1290,12 +1302,25 @@ async fn call_and_parse(
             }
             Err(e) => {
                 if retryable_llm_error(&e) {
+                    rate_limited = true;
                     backoff = 2u64 << attempt;
                 }
             }
         }
         if attempt + 1 < ATTEMPTS && backoff > 0 {
             tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+        }
+    }
+    // v4.7.12：4.7 仍限流 → 兜底一次 4-flash，保证蓝图/拆解流程不中断
+    if rate_limited {
+        if let Some(fb) = glm_fallback_config(config) {
+            if let Ok(out) = llm::call_model(&fb, system, user, max_tokens, Some(token), Some(usage)).await {
+                if let Some(v) = prompt::parse_llm_json(&out) {
+                    if valid(&v) {
+                        return Some(v);
+                    }
+                }
+            }
         }
     }
     None
@@ -1313,6 +1338,7 @@ async fn call_and_parse_diag(
     // v4.7.11：与 call_and_parse 同款退避（免费模型 429 居多）
     const ATTEMPTS: usize = 3;
     let mut last: Option<String> = None;
+    let mut rate_limited = false;
     for attempt in 0..ATTEMPTS {
         if token.is_cancelled() {
             return (None, Some("STOPPED".into()));
@@ -1327,6 +1353,7 @@ async fn call_and_parse_diag(
             Err(e) if e == "STOPPED" => return (None, Some("STOPPED".into())),
             Err(e) => {
                 if retryable_llm_error(&e) {
+                    rate_limited = true;
                     backoff = 2u64 << attempt;
                 }
                 last = Some(e);
@@ -1334,6 +1361,32 @@ async fn call_and_parse_diag(
         }
         if attempt + 1 < ATTEMPTS && backoff > 0 {
             tokio::time::sleep(std::time::Duration::from_secs(backoff)).await;
+        }
+    }
+    // v4.7.12：4.7 限流兜底 4-flash；成功时返回提示文案，让前端告知本次换了模型
+    if rate_limited {
+        if let Some(fb) = glm_fallback_config(config) {
+            match llm::call_model(&fb, system, user, max_tokens, Some(token), Some(usage)).await {
+                Ok(out) if out.trim() == "STOPPED" => return (None, Some("STOPPED".into())),
+                Ok(out) => match prompt::parse_llm_json(&out) {
+                    Some(v) => {
+                        return (
+                            Some(v),
+                            Some(format!(
+                                "{} 当前限流，本次已改用 {} 生成",
+                                config.model, fb.model
+                            )),
+                        )
+                    }
+                    None => last = Some(format!("{} 限流，备用模型返回内容无法解析", config.model)),
+                },
+                Err(e) => {
+                    last = Some(format!(
+                        "{} 限流，备用模型 {} 也失败：{}",
+                        config.model, fb.model, e
+                    ))
+                }
+            }
         }
     }
     (None, last)
@@ -1392,7 +1445,8 @@ async fn interview_inner(state: &State<'_, AppState>, idea: &str, token: &Cancel
     let fallback_reason = if fallback_used {
         Some(reason.unwrap_or_else(|| "模型未返回可用问题".into()))
     } else {
-        None
+        // 成功但走了备用模型（4.7 限流）时，把提示带到前端
+        reason
     };
     let questions = questions.unwrap_or_else(fallback_questions);
     Ok(InterviewResult { questions, fallback_used, fallback_reason })
@@ -3163,6 +3217,19 @@ mod tests {
         let qs = parse_questions(&root).unwrap();
         assert_eq!(qs.len(), 1);
         assert_eq!(qs[0].text, "主角是谁？");
+    }
+
+    #[test]
+    fn test_glm_fallback_config_scope() {
+        let mut c = crate::types::LlmConfig::default();
+        c.base_url = "https://open.bigmodel.cn/api/paas/v4".into();
+        c.model = "glm-4.7-flash".into();
+        assert_eq!(glm_fallback_config(&c).unwrap().model, "glm-4-flash");
+        c.model = "glm-4-flash".into();
+        assert!(glm_fallback_config(&c).is_none());
+        c.model = "glm-4.7-flash".into();
+        c.base_url = "https://api.example.com/v1".into();
+        assert!(glm_fallback_config(&c).is_none());
     }
 
     #[test]

@@ -604,13 +604,28 @@ pub fn set_budget(state: State<'_, AppState>, budget: f64, unit: String, block: 
 /* ---------- 请求体 ---------- */
 
 fn chat_body(config: &LlmConfig, messages: Vec<(String, String)>, stream: bool, temperature: f64, max_tokens: u32) -> Value {
-    json!({
+    let mut body = json!({
         "model": config.model,
         "messages": messages.into_iter().map(|(role, content)| json!({"role": role, "content": content})).collect::<Vec<_>>(),
         "stream": stream,
         "temperature": temperature,
         "max_tokens": max_tokens
-    })
+    });
+    // v4.7.12：GLM-4.7/5.x 默认开启思考，reasoning_content 会吃光 max_tokens，
+    // 正文 content 为空 → 上层只能看到「模型返回了空内容」。这里显式关闭思考。
+    if glm_thinking_model(config) {
+        body["thinking"] = json!({"type": "disabled"});
+    }
+    body
+}
+
+/// 智谱 GLM-4.7 / 5.x 系列支持 thinking 开关（4.5-air 等旧模型不加，避免 400）
+fn glm_thinking_model(config: &LlmConfig) -> bool {
+    if !config.base_url.contains("bigmodel.cn") {
+        return false;
+    }
+    let m = config.model.to_ascii_lowercase();
+    m.starts_with("glm-4.7") || m.starts_with("glm-5")
 }
 
 fn http_error(status: u16, detail: &str) -> String {
@@ -707,6 +722,10 @@ pub async fn call_model_meta(
     };
     let text = json["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string();
     if text.trim().is_empty() {
+        let reasoning = json["choices"][0]["message"]["reasoning_content"].as_str().unwrap_or("");
+        if !reasoning.is_empty() {
+            return Err("模型思考占满了输出额度，正文为空（可在设置中换用非思考模型）".into());
+        }
         return Err("模型返回了空内容".into());
     }
     let finish_reason = json["choices"][0]["finish_reason"].as_str().map(|s| s.to_string());
@@ -897,6 +916,22 @@ pub fn llm_abort(state: State<'_, AppState>, request_id: String) {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    /// v4.7.12：只对智谱 GLM-4.7/5.x 关闭思考，旧模型与第三方端点不加该字段
+    #[test]
+    fn test_glm_thinking_model_scope() {
+        let mut c = LlmConfig::default();
+        c.base_url = "https://open.bigmodel.cn/api/paas/v4".into();
+        c.model = "glm-4.7-flash".into();
+        assert!(glm_thinking_model(&c));
+        c.model = "glm-5.3-flash".into();
+        assert!(glm_thinking_model(&c));
+        c.model = "glm-4-flash".into();
+        assert!(!glm_thinking_model(&c));
+        c.model = "glm-4.7-flash".into();
+        c.base_url = "https://api.example.com/v1".into();
+        assert!(!glm_thinking_model(&c));
+    }
 
     /// v2.9.2：截断判定——finish_reason=length，或 completion 撞到上限 99%
     #[test]

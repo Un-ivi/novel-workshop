@@ -339,6 +339,9 @@ export default function InspireView() {
       if (r.fallbackUsed) {
         const why = (r.fallbackReason ?? '模型未返回可用问题').slice(0, 120)
         setNotice(`本次生成遇到点小状况（${why}），已切换为通用问题，直接作答即可`)
+      } else if (r.fallbackReason) {
+        // 4.7 限流走了备用模型：问题可用，仅提示本次换了模型
+        setNotice(r.fallbackReason.slice(0, 120))
       }
     } catch (e) {
       setNotice(aborted(e) ? '已取消，可随时重新开始' : '问题生成失败，请检查设置页的 AI 配置后重试')
