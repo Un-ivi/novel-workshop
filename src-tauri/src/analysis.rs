@@ -228,16 +228,46 @@ pub fn analysis_abort(state: State<'_, AppState>) {
     crate::state::TokenGuard::cancel_slot(&state.analysis_token);
 }
 
-/// 读取本地 TXT 文件（书籍分析导入用；限 2MB，UTF-8 宽容解码）
+/// 读取本地 TXT 文件（参考书/文风拆解导入用）。
+/// v4.7.2：文件上限 2MB → 32MB；超过 `max_chars` 时从全书均匀抽样，
+/// 避免整本书只取开头、也避免把整本原文经 IPC 传给前端。
 #[tauri::command]
-pub fn analysis_read_txt(path: String) -> Result<String, String> {
-    const MAX_BYTES: u64 = 2 * 1024 * 1024;
+pub fn analysis_read_txt(path: String, max_chars: Option<usize>) -> Result<String, String> {
+    const MAX_BYTES: u64 = 32 * 1024 * 1024;
     let meta = std::fs::metadata(&path).map_err(|e| format!("读取文件失败：{e}"))?;
     if meta.len() > MAX_BYTES {
-        return Err(format!("文件过大（{} MB），请粘贴文本或拆分后再试", meta.len() / 1024 / 1024));
+        return Err(format!(
+            "文件过大（{} MB，上限 {} MB），请用「长书拆解」导入整本",
+            meta.len() / 1024 / 1024,
+            MAX_BYTES / 1024 / 1024
+        ));
     }
     let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
-    Ok(String::from_utf8_lossy(&bytes).to_string())
+    let text = crate::manuscript::decode_text(&bytes);
+    Ok(match max_chars {
+        Some(limit) if limit > 0 => sample_text(&text, limit),
+        _ => text,
+    })
+}
+
+/// 从全文均匀抽取 ≤max_chars 个字符（保留首尾，段间以空行分隔）。
+pub fn sample_text(text: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.len() <= max_chars {
+        return text.to_string();
+    }
+    let parts = (chars.len() + max_chars - 1) / max_chars;
+    // 段间空行也占预算，先扣掉，避免最后被整体截断削弱尾部覆盖
+    let usable = max_chars.saturating_sub(2 * parts).max(parts);
+    let seg = (usable / parts).max(1);
+    let denom = parts.saturating_sub(1).max(1);
+    let mut out = String::with_capacity(max_chars * 4);
+    for i in 0..parts {
+        let start = (chars.len() - seg) * i / denom;
+        out.extend(&chars[start..start + seg]);
+        out.push_str("\n\n");
+    }
+    out.chars().take(max_chars).collect()
 }
 
 /* ---------- 单元测试（纯函数，无网络） ---------- */
@@ -297,5 +327,20 @@ mod tests {
         // 缺键全兜底
         let empty = analysis_from_value(&serde_json::json!({}), 1);
         assert!(empty.style.is_empty() && empty.pros.is_empty());
+    }
+
+    #[test]
+    fn test_sample_text_keeps_head_tail_within_limit() {
+        // 300 万字 → 抽 30 万字：长度不超限，且保留开头与结尾
+        let text = format!("{}中间{}结尾", "开".repeat(1000), "束".repeat(1000));
+        let sampled = sample_text(&text, 600);
+        assert!(sampled.chars().count() <= 600, "抽样后不得超上限");
+        assert!(sampled.starts_with('开'), "应保留全书开头");
+        assert!(sampled.contains('尾'), "应覆盖到全书结尾");
+    }
+
+    #[test]
+    fn test_sample_text_short_text_untouched() {
+        assert_eq!(sample_text("短文本", 1000), "短文本");
     }
 }

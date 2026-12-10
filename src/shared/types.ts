@@ -938,8 +938,8 @@ export interface Api {
   analysisAbort(): void
   /** analysis://progress 事件订阅 */
   onAnalysisProgress(listener: (e: AnalysisProgressEvent) => void): () => void
-  /** 读取本地 TXT 文件（书籍分析导入，限 2MB） */
-  readTextFile(path: string): Promise<string>
+  /** 读取本地 TXT 文件（参考书拆解导入，上限 32MB；超过 maxChars 时均匀抽样） */
+  readTextFile(path: string, maxChars?: number): Promise<string>
 
   /* ----- v2.4：拆书风格卡 / 每日写作目标 / 初稿对比 ----- */
   /** v4.5：列出全局文风库（data/style-library/，按创建时间倒序；无需打开书） */

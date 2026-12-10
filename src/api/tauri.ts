@@ -446,8 +446,8 @@ const api: Api = {
     void invoke('analysis_abort')
   },
   onAnalysisProgress: (listener) => on<AnalysisProgressEvent>('analysis://progress', listener),
-  readTextFile: async (path) =>
-    invoke<string>('analysis_read_txt', { path: await importablePath(path) }),
+  readTextFile: async (path, maxChars) =>
+    invoke<string>('analysis_read_txt', { path: await importablePath(path), maxChars: maxChars ?? null }),
 
   /* ----- v2.4：拆书风格卡 / 每日写作目标 ----- */
   styleLibraryList: () => invoke<StyleCard[]>('style_library_list'),

@@ -69,13 +69,20 @@ export default function StyleAnalyzeView() {
         filters: [{ name: '文本', extensions: ['txt', 'md'] }]
       })
       if (!path || typeof path !== 'string') return
-      const content = await window.api.readTextFile(path)
+      const content = await window.api.readTextFile(path, inputLimit)
       if (!content.trim()) {
         setFileMsg('文件内容为空')
         return
       }
+      const fileName = path.split(/[\\/]/).pop() ?? path
+      // v4.7.2：整本大书不再报错，而是从全书均匀抽样（保留开头与结尾），仅覆盖上限字数
+      const sampled = content.length >= inputLimit
       setText((prev) => (prev ? `${prev}\n${content}` : content).slice(0, inputLimit))
-      setFileMsg(`已导入 ${content.length.toLocaleString()} 字：${path.split(/[\\/]/).pop() ?? path}`)
+      setFileMsg(
+        sampled
+          ? `全书较大：已从全书均匀抽取 ${content.length.toLocaleString()} 字用于拆解（${fileName}）。想拆整本结构请用「长书拆解」`
+          : `已导入 ${content.length.toLocaleString()} 字：${fileName}`
+      )
     } catch (e) {
       setFileMsg(`导入失败：${String(e)}`)
     }
@@ -170,7 +177,8 @@ export default function StyleAnalyzeView() {
           className="editor-area min-h-[180px] w-full resize-y rounded-xl border border-[var(--border)] bg-[var(--panel2)] px-4 py-3 text-sm leading-relaxed outline-none transition focus:border-[var(--accent)] disabled:opacity-60"
         />
         <p className="mt-1 text-[11px] text-[var(--dim)] opacity-70">
-          单次最多拆解 {inputLimit.toLocaleString()} 字（超出部分自动截断）。
+          单次最多拆解 {inputLimit.toLocaleString()} 字；导入整本大书时会从全书均匀抽样到该上限（保留开头与结尾），
+          不再因文件过大失败。想拆整本剧情/人设请用「长书拆解」。
           {isReference ? ' 参考书按全书分批 + 多层归并，批次多时耗时与费用较高。' : ''}
         </p>
         {isReference && chars > COST_HINT_CHARS && (
