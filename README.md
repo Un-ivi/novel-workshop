@@ -24,7 +24,7 @@
 
   <p>
     <a href="https://github.com/Un-ivi/novel-workshop/releases/latest">
-      <img src="https://img.shields.io/badge/下载小说工坊-v4.7.13-6558D9?style=for-the-badge" alt="下载小说工坊 v4.7.13" />
+      <img src="https://img.shields.io/badge/下载小说工坊-v4.7.14-6558D9?style=for-the-badge" alt="下载小说工坊 v4.7.14" />
     </a>
     <a href="#-从一个想法到一部长篇">
       <img src="https://img.shields.io/badge/探索功能-30334B?style=for-the-badge" alt="探索功能" />
@@ -37,8 +37,9 @@
 
 <br />
 
-## ✨ 4.7.13 新变化
+## ✨ 4.7.14 新变化
 
+- **更新与悬浮窗修复**：应用内检查更新改用系统证书库，修复 HTTPS 证书校验失败；AI 助手悬浮面板可拖出窗口边缘，不遮挡正文。
 - **Windows 版全新视觉**：PC 端升级为 Rust + GPUI 原生渲染，带来玻璃侧栏、时段问候书架、24 小时时光星盘与看板娘、可拖动悬浮 AI 助手面板与自动更新。
 - **Android 版同步新版设计语言**：统一暮光色板、玻璃侧栏、书架星盘与看板娘、悬浮底部导航，并优化书籍分析页排版。
 - **体验修复**：安装完成后自动启动并置前、深色模式原生标题栏、AI 面板点击穿透、退出同步等待收紧至 0.8 秒。
@@ -68,8 +69,8 @@
 
 | 平台 | 要求 | 最新版本 | 文件 |
 | :--- | :--- | :--- | :--- |
-| **Windows** | Windows 10 / 11，x64 | `v4.7.13` | [下载安装程序](https://github.com/Un-ivi/novel-workshop/releases/latest)（`nw-4.7.13-windows-x64.exe`） |
-| **Android** | Android 7.0+，ARM64 | `v4.7.13` | [下载签名 APK](https://github.com/Un-ivi/novel-workshop/releases/latest)（`nw-4.7.13-android-arm64.apk`） |
+| **Windows** | Windows 10 / 11，x64 | `v4.7.14` | [下载安装程序](https://github.com/Un-ivi/novel-workshop/releases/latest)（`nw-4.7.14-windows-x64.exe`） |
+| **Android** | Android 7.0+，ARM64 | `v4.7.14` | [下载签名 APK](https://github.com/Un-ivi/novel-workshop/releases/latest)（`nw-4.7.14-android-arm64.apk`） |
 
 <details>
   <summary><strong>安装前请查看</strong></summary>
@@ -78,7 +79,7 @@
   - Windows 安装包暂未做代码签名。如 SmartScreen 提示，请确认发布仓库后选择“更多信息 → 仍要运行”。
   - Android 包使用发布密钥签名，可覆盖安装旧版；如曾安装调试版需先卸载（切换前请完成 WebDAV 同步或整书备份）。
   - 使用局域网 HTTP WebDAV 时，请仅在可信网络中连接；公网服务建议使用 HTTPS。
-  - Windows 4.7.13 起支持应用内自动更新，设置页「版本与更新」也可手动检查。
+  - Windows 4.7.14 起支持应用内自动更新，设置页「版本与更新」也可手动检查。
 </details>
 
 <br />
